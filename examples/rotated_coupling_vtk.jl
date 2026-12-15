@@ -1,7 +1,9 @@
-# 45° viscous rectangle. The frame and the block share the cut, and both are
-# compared with one solve of that mesh.
+# Rotated viscous rectangle. The frame and the block share the cut, and both
+# are compared with one solve of that mesh. The optional argument is the angle
+# in degrees: 45 points northeast, -45 points southeast.
 #
 #   julia --project=. examples/rotated_coupling_vtk.jl
+#   julia --project=. examples/rotated_coupling_vtk.jl -- -45
 
 using FEM_VES
 using Gridap
@@ -59,14 +61,23 @@ function write_multiblock(directory, blocks)
     return path
 end
 
+function _output_directory(angle)
+    root = dirname(dirname(@__DIR__))
+    isapprox(angle, 45) && return joinpath(root, "compare_rotated")
+    tag = replace(string(round(angle; digits = 4)), "-" => "m", "." => "p")
+    return joinpath(root, "compare_rotated_$(tag)")
+end
+
 function main()
-    coupling = solve_rotated_coupling(; nξ = 16, nη = 8, n_out = 6)
+    angle = length(ARGS) == 0 ? 45.0 : parse(Float64, ARGS[1])
+    coupling = solve_rotated_coupling(; nξ = 16, nη = 8, n_out = 6, angle = angle, verbose = true)
     @printf(
-        "iterations = %d   |ΔV|/|V| = %.3e\n", coupling.iterations, coupling.velocity_error,
+        "angle = %.4g   iterations = %d   |ΔV|/|V| = %.3e\n",
+        angle, coupling.iterations, coupling.velocity_error,
     )
     @printf("monolithic center Vy = %.6e\n", sample_velocity(coupling.monolithic, (0.5, 0.5))[2])
     @printf("coupled center Vy    = %.6e\n", sample_velocity(coupling.inner, (0.5, 0.5))[2])
-    out = joinpath(dirname(dirname(@__DIR__)), "compare_rotated")
+    out = _output_directory(angle)
     mkpath(out)
     files = (
         ("monolithic", write_problem(coupling.monolithic, joinpath(out, "monolithic"))),

@@ -62,7 +62,7 @@ function write_multiblock(directory, blocks)
 end
 
 function main(; n = 32)
-    coupling = solve_rectangle_coupling(; n = n)
+    coupling = solve_rectangle_coupling(; n = n, verbose = true)
     @printf(
         "iterations = %d   |ΔV|/|V| = %.3e\n", coupling.iterations, coupling.velocity_error,
     )

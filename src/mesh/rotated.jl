@@ -1,12 +1,14 @@
 """
     rotated_split(; nξ, nη, n_out, half_length, half_width, angle = 45)
 
-Unit square with a rectangle rotated 45° about the center. The rectangle is one
-structured block of quadrilaterals. The frame around it is eight quad blocks
-whose inner edges use that block's boundary nodes, so the cut is the same set
-of edges on both sides. `nξ` and `nη` are the element counts along the
-rectangle and must be even. `n_out` is the element count from the cut out to
-the wall.
+Unit square with a rectangle rotated about the center. `angle` is degrees
+counterclockwise from +x, so `45` points the long axis northeast and `-45`
+points it southeast. The rectangle is one structured block of quadrilaterals.
+The frame around it is eight quad blocks whose inner edges use that block's
+boundary nodes, so the cut is the same set of edges on both sides. `nξ` and
+`nη` are the element counts along the rectangle and must be even. `n_out` is
+the element count from the cut out to the wall. A side parallel to the box is
+rejected; that case is `rectangle_split`.
 """
 struct SlabFrame
     center::VectorValue{2, Float64}
@@ -35,9 +37,7 @@ function rotated_split(;
         throw(ArgumentError("nξ and nη must be even so each side has a midpoint node"))
     nξ > 0 && nη > 0 && n_out > 0 ||
         throw(ArgumentError("element counts must be positive"))
-    abs(float(angle) - 45) < 1.0e-8 ||
-        throw(ArgumentError("the frame blocks are built for a 45° rectangle, got $angle degrees"))
-    frame = _slab_frame(half_length, half_width)
+    frame = _slab_frame(half_length, half_width, angle)
     nodes = Vector{VectorValue{2, Float64}}()
     index = Dict{NTuple{2, Int}, Int}()
     cells = Vector{Vector{Int32}}()
@@ -52,13 +52,13 @@ function rotated_split(;
     return RotatedSplit(model, inner, outer, frame)
 end
 
-function _slab_frame(half_length, half_width)
+function _slab_frame(half_length, half_width, angle)
     a = float(half_length)
     b = float(half_width)
     a > 0 && b > 0 || throw(ArgumentError("the rectangle half-sizes must be positive"))
-    s = sin(π / 4)
-    ex = VectorValue(s, s)
-    ey = VectorValue(-s, s)
+    θ = deg2rad(float(angle))
+    ex = VectorValue(cos(θ), sin(θ))
+    ey = VectorValue(-sin(θ), cos(θ))
     frame = SlabFrame(VectorValue(0.5, 0.5), ex, ey, a, b)
     for (ξ, η) in ((-a, -b), (a, -b), (a, b), (-a, b))
         point = _slab_point(frame, ξ, η)
@@ -102,52 +102,113 @@ function on_slab_boundary(frame, point)
     return along_length || along_width
 end
 
-function _emit_rectangle!(cells, nodes, index, frame, nξ, nη)
+function _rectangle_corners(frame)
     a, b = frame.a, frame.b
-    corners = (
+    return (
         _slab_point(frame, -a, -b),
         _slab_point(frame, a, -b),
         _slab_point(frame, a, b),
         _slab_point(frame, -a, b),
     )
-    _emit_block!(cells, nodes, index, corners, nξ, nη, "rectangle")
+end
+
+function _emit_rectangle!(cells, nodes, index, frame, nξ, nη)
+    _emit_block!(cells, nodes, index, _rectangle_corners(frame), nξ, nη, "rectangle")
     return nothing
 end
 
-# Each side of the rectangle faces one corner of the square. The region between
-# that side and the corner is a pentagon, split at the side midpoint into two
-# convex quads. Shared edges use the same endpoints and the same uniform count,
-# so welding recovers one interface.
+# Each side faces one corner of the square. The region between that side and the
+# corner is a pentagon, split at the side midpoint into two convex quads. Which
+# corner that is follows the outward normal, so a southeast tilt uses the
+# opposite walls from a northeast tilt. Shared edges use the same endpoints and
+# the same uniform count, so welding recovers one interface.
 function _emit_frame!(cells, nodes, index, frame, nξ, nη, n_out)
-    a, b = frame.a, frame.b
-    southwest = _slab_point(frame, -a, -b)
-    southeast = _slab_point(frame, a, -b)
-    northeast = _slab_point(frame, a, b)
-    northwest = _slab_point(frame, -a, b)
-    south = (southwest + southeast) / 2
-    east = (southeast + northeast) / 2
-    north = (northeast + northwest) / 2
-    west = (northwest + southwest) / 2
-    south_wall = VectorValue(southwest[1], 0.0)
-    east_wall = VectorValue(1.0, southeast[2])
-    north_wall = VectorValue(northeast[1], 1.0)
-    west_wall = VectorValue(0.0, northwest[2])
-    box_sw, box_se = VectorValue(0.0, 0.0), VectorValue(1.0, 0.0)
-    box_ne, box_nw = VectorValue(1.0, 1.0), VectorValue(0.0, 1.0)
-    half_ξ, half_η = nξ ÷ 2, nη ÷ 2
-    blocks = (
-        (southwest, south_wall, box_se, south, n_out, half_ξ, "south-east"),
-        (south, box_se, east_wall, southeast, n_out, half_ξ, "east-south"),
-        (southeast, east_wall, box_ne, east, n_out, half_η, "east-north"),
-        (east, box_ne, north_wall, northeast, n_out, half_η, "north-east"),
-        (northeast, north_wall, box_nw, north, n_out, half_ξ, "north-west"),
-        (north, box_nw, west_wall, northwest, n_out, half_ξ, "west-north"),
-        (northwest, west_wall, box_sw, west, n_out, half_η, "west-south"),
-        (west, box_sw, south_wall, southwest, n_out, half_η, "south-west"),
-    )
-    for (p0, p1, p2, p3, nu, nv, name) in blocks
-        _emit_block!(cells, nodes, index, (p0, p1, p2, p3), nu, nv, name)
+    corners = _rectangle_corners(frame)
+    walls = _corner_walls(corners)
+    counts = (nξ ÷ 2, nη ÷ 2, nξ ÷ 2, nη ÷ 2)
+    quads = NTuple{4, VectorValue{2, Float64}}[]
+    for side in 1:4
+        head = side
+        tail = mod1(side + 1, 4)
+        start = corners[head]
+        stop = corners[tail]
+        middle = (start + stop) / 2
+        edge = stop - start
+        # The rectangle is stored counterclockwise, so the outward normal is the
+        # edge rotated clockwise.
+        normal = VectorValue(edge[2], -edge[1])
+        abs(normal[1]) > 1.0e-8 && abs(normal[2]) > 1.0e-8 || throw(
+            ArgumentError(
+                "the rectangle has a side parallel to the box; axis-aligned blocks use rectangle_split",
+            ),
+        )
+        box = VectorValue(normal[1] > 0 ? 1.0 : 0.0, normal[2] > 0 ? 1.0 : 0.0)
+        first = (start, _wall_point(start, walls[head]), box, middle)
+        second = (middle, box, _wall_point(stop, walls[tail]), stop)
+        push!(quads, first, second)
+        half = counts[side]
+        _emit_block!(cells, nodes, index, first, n_out, half, "side $side outward")
+        _emit_block!(cells, nodes, index, second, n_out, half, "side $side return")
     end
+    _check_cover(quads, frame)
+    return nothing
+end
+
+function _corner_walls(corners)
+    south = _unique_extreme(corners, 2, false)
+    north = _unique_extreme(corners, 2, true)
+    east = _unique_extreme(corners, 1, true)
+    west = _unique_extreme(corners, 1, false)
+    length(unique((south, north, east, west))) == 4 || throw(
+        ArgumentError(
+            "the rectangle has a side parallel to the box; axis-aligned blocks use rectangle_split",
+        ),
+    )
+    walls = Vector{Symbol}(undef, 4)
+    walls[south] = :south
+    walls[north] = :north
+    walls[east] = :east
+    walls[west] = :west
+    return walls
+end
+
+function _unique_extreme(corners, coordinate, largest)
+    values = ntuple(i -> corners[i][coordinate], 4)
+    target = largest ? maximum(values) : minimum(values)
+    hits = findall(value -> abs(value - target) <= 1.0e-8, values)
+    length(hits) == 1 || throw(
+        ArgumentError(
+            "the rectangle has a side parallel to the box; axis-aligned blocks use rectangle_split",
+        ),
+    )
+    return hits[1]
+end
+
+function _wall_point(corner, side)
+    side == :south && return VectorValue(corner[1], 0.0)
+    side == :east && return VectorValue(1.0, corner[2])
+    side == :north && return VectorValue(corner[1], 1.0)
+    return VectorValue(0.0, corner[2])
+end
+
+function _polygon_area(corners)
+    area = 0.0
+    for i in eachindex(corners)
+        first = corners[i]
+        second = corners[mod1(i + 1, 4)]
+        area += first[1] * second[2] - second[1] * first[2]
+    end
+    return 0.5 * area
+end
+
+function _check_cover(quads, frame)
+    total = 4 * frame.a * frame.b
+    for corners in quads
+        total += _polygon_area(corners)
+    end
+    abs(total - 1) < 1.0e-8 || throw(
+        ArgumentError("the frame blocks leave a gap or an overlap around the rectangle"),
+    )
     return nothing
 end
 

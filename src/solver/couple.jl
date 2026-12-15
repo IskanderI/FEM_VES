@@ -30,6 +30,7 @@ function solve_rectangle_coupling(;
         y::NTuple{2, <:Real} = (0.375, 0.625),
         maxiter::Integer = 25,
         ω::Real = 0.5,
+        verbose::Bool = false,
     )
     split = rectangle_split(n; x = x, y = y)
     box = split.box
@@ -39,15 +40,19 @@ function solve_rectangle_coupling(;
         point -> _on_box_boundary(point, box),
         VectorValue(0.5 * (box[1] + box[2]), box[3]),
     )
-    return _solve_coupling(split.model, split.inner, split.outer, split, geometry; maxiter, ω)
+    return _solve_coupling(
+        split.model, split.inner, split.outer, split, geometry; maxiter, ω, verbose,
+    )
 end
 
 """
-    solve_rotated_coupling(; nξ, nη, n_out, half_length, half_width, maxiter, ω)
+    solve_rotated_coupling(; nξ, nη, n_out, half_length, half_width, angle = 45, maxiter, ω)
 
-Same viscous rectangle as `solve_rectangle_coupling`, rotated 45° about the
-center of the unit square. The frame is meshed with quadrilaterals that share
-the rectangle's boundary nodes. The monolithic solve uses that whole mesh.
+Same viscous rectangle as `solve_rectangle_coupling`, rotated by `angle`
+degrees about the center of the unit square. Positive angles point the long
+axis northeast; negative angles point it southeast. The frame is meshed with
+quadrilaterals that share the rectangle's boundary nodes. The monolithic solve
+uses that whole mesh.
 """
 function solve_rotated_coupling(;
         nξ::Integer = 8,
@@ -55,11 +60,18 @@ function solve_rotated_coupling(;
         n_out::Integer = 3,
         half_length::Real = 0.25,
         half_width::Real = 0.125,
+        angle::Real = 45,
         maxiter::Integer = 25,
         ω::Real = 0.5,
+        verbose::Bool = false,
     )
     split = rotated_split(;
-        nξ = nξ, nη = nη, n_out = n_out, half_length = half_length, half_width = half_width,
+        nξ = nξ,
+        nη = nη,
+        n_out = n_out,
+        half_length = half_length,
+        half_width = half_width,
+        angle = angle,
     )
     frame = split.frame
     geometry = CutGeometry(
@@ -68,10 +80,12 @@ function solve_rotated_coupling(;
         point -> on_slab_boundary(frame, point),
         frame.center - frame.b * frame.ey,
     )
-    return _solve_coupling(split.model, split.inner, split.outer, split, geometry; maxiter, ω)
+    return _solve_coupling(
+        split.model, split.inner, split.outer, split, geometry; maxiter, ω, verbose,
+    )
 end
 
-function _solve_coupling(model, inner_model, outer_model, split, geometry; maxiter, ω)
+function _solve_coupling(model, inner_model, outer_model, split, geometry; maxiter, ω, verbose)
     materials = _rectangle_materials()
     inside(point) = geometry.inside(point) ? 2 : 1
     monolithic = StokesProblem(
@@ -122,7 +136,7 @@ function _solve_coupling(model, inner_model, outer_model, split, geometry; maxit
             end
         end
         velocity_error = _velocity_error(monolithic, outer, inner, geometry)
-        println(
+        verbose && println(
             "couple ", iter, "  |ΔV|/|V| = ", velocity_error, "  pressure shift = ", shift,
         )
         if velocity_error < best_error * 0.99

@@ -1,9 +1,7 @@
-"Neumann traction on `neumann_tag`. `f(x)` is replaced between coupled solves."
+"Neumann traction on `neumann_tag`. `f` is replaced between coupled solves."
 mutable struct BoundaryTraction
     f::Any
 end
-
-(bc::BoundaryTraction)(x) = bc.f(x)
 
 """
 One incompressible Maxwell step on a fixed mesh.
