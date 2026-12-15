@@ -8,13 +8,20 @@ velocity as Dirichlet data and returns the traction `σ·n`. Anderson mixing on
 the interface traction handles the case where a fixed relaxation diverges.
 The two results are the same field when the iteration has converged.
 """
-struct RectangleCoupling
+struct RectangleCoupling{S}
     monolithic::StokesProblem
     outer::StokesProblem
     inner::StokesProblem
-    split::RectangleSplit
+    split::S
     iterations::Int
     velocity_error::Float64
+end
+
+struct CutGeometry{I, N, B}
+    inside::I
+    normal::N
+    on_boundary::B
+    pin::VectorValue{2, Float64}
 end
 
 function solve_rectangle_coupling(;
@@ -25,23 +32,63 @@ function solve_rectangle_coupling(;
         ω::Real = 0.5,
     )
     split = rectangle_split(n; x = x, y = y)
+    box = split.box
+    geometry = CutGeometry(
+        point -> in_rectangle(point, box),
+        point -> rectangle_normal(point, box),
+        point -> _on_box_boundary(point, box),
+        VectorValue(0.5 * (box[1] + box[2]), box[3]),
+    )
+    return _solve_coupling(split.model, split.inner, split.outer, split, geometry; maxiter, ω)
+end
+
+"""
+    solve_rotated_coupling(; nξ, nη, n_out, half_length, half_width, maxiter, ω)
+
+Same viscous rectangle as `solve_rectangle_coupling`, rotated 45° about the
+center of the unit square. The frame is meshed with quadrilaterals that share
+the rectangle's boundary nodes. The monolithic solve uses that whole mesh.
+"""
+function solve_rotated_coupling(;
+        nξ::Integer = 8,
+        nη::Integer = 4,
+        n_out::Integer = 3,
+        half_length::Real = 0.25,
+        half_width::Real = 0.125,
+        maxiter::Integer = 25,
+        ω::Real = 0.5,
+    )
+    split = rotated_split(;
+        nξ = nξ, nη = nη, n_out = n_out, half_length = half_length, half_width = half_width,
+    )
+    frame = split.frame
+    geometry = CutGeometry(
+        point -> in_slab(frame, point),
+        point -> slab_normal(frame, point),
+        point -> on_slab_boundary(frame, point),
+        frame.center - frame.b * frame.ey,
+    )
+    return _solve_coupling(split.model, split.inner, split.outer, split, geometry; maxiter, ω)
+end
+
+function _solve_coupling(model, inner_model, outer_model, split, geometry; maxiter, ω)
     materials = _rectangle_materials()
-    inside(point) = in_rectangle(point, split.box) ? 2 : 1
+    inside(point) = geometry.inside(point) ? 2 : 1
     monolithic = StokesProblem(
-        split.model, materials, inside, _ -> VectorValue(0.0, 0.0); dt = 1.0, degree = 4,
+        model, materials, inside, _ -> VectorValue(0.0, 0.0); dt = 1.0, degree = 4,
     )
     solve_stokes!(monolithic)
 
     outer = StokesProblem(
-        split.outer, materials, _ -> 1, _ -> VectorValue(0.0, 0.0);
+        outer_model, materials, _ -> 1, _ -> VectorValue(0.0, 0.0);
         dt = 1.0, degree = 4, dirichlet_tags = "boundary", zero_pressure_mean = false,
         neumann_tag = "interface",
     )
     inner = StokesProblem(
-        split.inner, materials, _ -> 2, _ -> VectorValue(0.0, 0.0);
+        inner_model, materials, _ -> 2, _ -> VectorValue(0.0, 0.0);
         dt = 1.0, degree = 4, dirichlet_tags = "interface", zero_pressure_mean = true,
     )
-    interface = Boundary(split.outer, tags = "interface")
+    interface = Boundary(outer_model, tags = "interface")
     coordinates = collect(get_physical_coordinate(interface)(get_cell_points(Measure(interface, outer.degree))))
     samples = [zeros(VectorValue{2, Float64}, length(cell)) for cell in coordinates]
     outer.traction.f = samples
@@ -57,9 +104,9 @@ function solve_rectangle_coupling(;
         iterations = iter
         solve_stokes!(outer)
         outer_velocity = _sampler(outer.uh)
-        rebind_dirichlet!(inner, point -> _outer_trace(outer_velocity, point, split.box))
+        rebind_dirichlet!(inner, point -> _outer_trace(outer_velocity, point, geometry))
         solve_stokes!(inner)
-        shift = _pressure_shift(inner, outer, split.box)
+        shift = _pressure_shift(inner, outer, geometry)
         inner_gradient = _sampler(∇(inner.uh))
         inner_pressure = _sampler(inner.ph)
         applied = _flatten_traction(samples)
@@ -68,13 +115,13 @@ function solve_rectangle_coupling(;
         for cell in eachindex(coordinates)
             for point in coordinates[cell]
                 # The outer side of the cut faces the opposite way, so the traction flips.
-                value = -_inner_traction(inner_gradient, inner_pressure, point, split.box, shift)
+                value = -_inner_traction(inner_gradient, inner_pressure, point, geometry, shift)
                 proposed[index] = value[1]
                 proposed[index + 1] = value[2]
                 index += 2
             end
         end
-        velocity_error = _velocity_error(monolithic, outer, inner, split.box)
+        velocity_error = _velocity_error(monolithic, outer, inner, geometry)
         println(
             "couple ", iter, "  |ΔV|/|V| = ", velocity_error, "  pressure shift = ", shift,
         )
@@ -95,9 +142,9 @@ function solve_rectangle_coupling(;
         _scatter_traction!(samples, best_traction)
         solve_stokes!(outer)
         outer_velocity = _sampler(outer.uh)
-        rebind_dirichlet!(inner, point -> _outer_trace(outer_velocity, point, split.box))
+        rebind_dirichlet!(inner, point -> _outer_trace(outer_velocity, point, geometry))
         solve_stokes!(inner)
-        velocity_error = _velocity_error(monolithic, outer, inner, split.box)
+        velocity_error = _velocity_error(monolithic, outer, inner, geometry)
     end
     return RectangleCoupling(monolithic, outer, inner, split, iterations, velocity_error)
 end
@@ -197,10 +244,10 @@ function _rectangle_materials()
 end
 
 function _sampler(field)
-    return Interpolable(field; searchmethod = KDTreeSearch(; num_nearest_vertices = 4, tol = 1.0e-8))
+    return Interpolable(field; searchmethod = KDTreeSearch(; num_nearest_vertices = 12, tol = 1.0e-10))
 end
 
-function _on_interface(point, box)
+function _on_box_boundary(point, box)
     x, y = point[1], point[2]
     xmin, xmax, ymin, ymax = box
     tol = 1.0e-8
@@ -209,38 +256,41 @@ function _on_interface(point, box)
     return vertical || horizontal
 end
 
-function _nudge(point, box, into_inner::Bool)
-    normal = rectangle_normal(point, box)
+function _nudge(point, geometry, into_inner::Bool)
+    normal = geometry.normal(point)
     return point + (into_inner ? -1.0e-5 : 1.0e-5) * normal
 end
 
-function _outer_trace(velocity, point, box)
-    _on_interface(point, box) || return VectorValue(0.0, 0.0)
-    return velocity(_nudge(point, box, false))
+function _outer_trace(velocity, point, geometry)
+    geometry.on_boundary(point) || return VectorValue(0.0, 0.0)
+    return velocity(_nudge(point, geometry, false))
 end
 
-function _pressure_shift(inner, outer, box)
-    pin = VectorValue(0.5 * (box[1] + box[2]), box[3])
-    return _sampler(inner.ph)(_nudge(pin, box, true)) - _sampler(outer.ph)(_nudge(pin, box, false))
+function _pressure_shift(inner, outer, geometry)
+    pin = geometry.pin
+    return _sampler(inner.ph)(_nudge(pin, geometry, true)) - _sampler(outer.ph)(_nudge(pin, geometry, false))
 end
 
-function _inner_traction(gradient, pressure, point, box, shift)
-    normal = rectangle_normal(point, box)
-    inside = _nudge(point, box, true)
+function _inner_traction(gradient, pressure, point, geometry, shift)
+    normal = geometry.normal(point)
+    inside = _nudge(point, geometry, true)
     grad = gradient(inside)
     strain = 0.5 * (grad + transpose(grad))
     return (2 * strain - pressure(inside) * one(strain)) ⋅ normal + shift * normal
 end
 
-function _velocity_error(monolithic, outer, inner, box)
+function _velocity_error(monolithic, outer, inner, geometry)
+    reference = _sampler(monolithic.uh)
+    inner_velocity = _sampler(inner.uh)
+    outer_velocity = _sampler(outer.uh)
     scale = 0.0
     mismatch = 0.0
     for i in 1:9, j in 1:9
         point = VectorValue(i / 10, j / 10)
-        reference = monolithic.uh(point)
-        coupled = in_rectangle(point, box) ? inner.uh(point) : outer.uh(point)
-        scale = max(scale, sqrt(reference ⋅ reference))
-        difference = coupled - reference
+        reference_value = reference(point)
+        coupled = geometry.inside(point) ? inner_velocity(point) : outer_velocity(point)
+        scale = max(scale, sqrt(reference_value ⋅ reference_value))
+        difference = coupled - reference_value
         mismatch = max(mismatch, sqrt(difference ⋅ difference))
     end
     return mismatch / max(scale, eps())

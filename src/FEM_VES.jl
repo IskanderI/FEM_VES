@@ -26,6 +26,7 @@ using GeoParams
 include("model/materials.jl")
 include("mesh/cartesian.jl")
 include("mesh/rectangle.jl")
+include("mesh/rotated.jl")
 include("fe/spaces.jl")
 include("physics/maxwell.jl")
 include("physics/stokes.jl")
@@ -45,6 +46,8 @@ export cartesian_box,
     sinking_inclusion,
     effective_viscosity,
     rectangle_split,
-    solve_rectangle_coupling
+    solve_rectangle_coupling,
+    rotated_split,
+    solve_rotated_coupling
 
 end

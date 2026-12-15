@@ -85,3 +85,5 @@ end
     @test coupling.velocity_error < 0.02
     @test abs(coupled - monolithic) / abs(monolithic) < 0.02
 end
+
+include("rotated_coupling.jl")
