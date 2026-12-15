@@ -75,3 +75,13 @@ end
     @test vy < 0
     @test abs(vy - v16) / abs(v16) < 0.05
 end
+
+@testset "rectangle coupling" begin
+    coupling = solve_rectangle_coupling(; n = 16, maxiter = 15)
+    monolithic = sample_velocity(coupling.monolithic, (0.5, 0.5))[2]
+    coupled = sample_velocity(coupling.inner, (0.5, 0.5))[2]
+    @test monolithic < 0
+    @test coupled < 0
+    @test coupling.velocity_error < 0.02
+    @test abs(coupled - monolithic) / abs(monolithic) < 0.02
+end

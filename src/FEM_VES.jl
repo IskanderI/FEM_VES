@@ -20,14 +20,17 @@ using Gridap.CellData
 using Gridap.FESpaces
 using Gridap.Fields
 using Gridap.Geometry
+using Gridap.Geometry: add_tag!, get_isboundary_face, get_tag_from_name, restrict
 using GeoParams
 
 include("model/materials.jl")
 include("mesh/cartesian.jl")
+include("mesh/rectangle.jl")
 include("fe/spaces.jl")
 include("physics/maxwell.jl")
 include("physics/stokes.jl")
 include("solver/solve.jl")
+include("solver/couple.jl")
 include("model/problems.jl")
 
 export cartesian_box,
@@ -40,6 +43,8 @@ export cartesian_box,
     maxwell_shear_stress,
     maxwell_simple_shear,
     sinking_inclusion,
-    effective_viscosity
+    effective_viscosity,
+    rectangle_split,
+    solve_rectangle_coupling
 
 end

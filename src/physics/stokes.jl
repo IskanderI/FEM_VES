@@ -1,3 +1,10 @@
+"Neumann traction on `neumann_tag`. `f(x)` is replaced between coupled solves."
+mutable struct BoundaryTraction
+    f::Any
+end
+
+(bc::BoundaryTraction)(x) = bc.f(x)
+
 """
 One incompressible Maxwell step on a fixed mesh.
 
@@ -20,11 +27,28 @@ mutable struct StokesProblem{D, F}
     τ_rhs_field::CellField
     uh
     ph
+    dirichlet_tags
+    zero_pressure_mean::Bool
+    neumann_tag
+    traction::BoundaryTraction
+    degree::Int
 end
 
-function StokesProblem(model, materials, phase_at, udiri; dt, degree::Integer = 4)
+function StokesProblem(
+        model,
+        materials,
+        phase_at,
+        udiri;
+        dt,
+        degree::Integer = 4,
+        dirichlet_tags = "boundary",
+        zero_pressure_mean::Bool = true,
+        neumann_tag = nothing,
+    )
     D = num_cell_dims(model)
-    trial, test = taylor_hood_spaces(model, udiri)
+    trial, test = taylor_hood_spaces(
+        model, udiri; dirichlet_tags = dirichlet_tags, zero_pressure_mean = zero_pressure_mean,
+    )
     Ω = Triangulation(model)
     dΩ = Measure(Ω, degree)
     points = get_cell_points(dΩ)
@@ -35,7 +59,34 @@ function StokesProblem(model, materials, phase_at, udiri; dt, degree::Integer = 
         PhaseProperties[PhaseProperties(material) for material in materials],
         phase_at, float(dt), points, coords, τ, τ_rhs, τ_rhs_field,
         nothing, nothing,
+        dirichlet_tags, zero_pressure_mean, neumann_tag,
+        BoundaryTraction(_ -> VectorValue(ntuple(_ -> 0.0, D)...)),
+        Int(degree),
     )
+end
+
+function _applied_traction(problem, Γ)
+    value = problem.traction.f
+    # A function is evaluated at whatever points the form asks for. Stored
+    # quadrature samples stay tied to this boundary's own cell order.
+    if value isa Function
+        return CellField(Γ) do x
+            return value(x)
+        end
+    end
+    return CellField(map(QPointField, value), Γ, PhysicalDomain())
+end
+
+"Replace the Dirichlet velocity and rebuild the trial space around it."
+function rebind_dirichlet!(problem::StokesProblem, udiri)
+    trial, test = taylor_hood_spaces(
+        problem.model, udiri;
+        dirichlet_tags = problem.dirichlet_tags,
+        zero_pressure_mean = problem.zero_pressure_mean,
+    )
+    problem.trial = trial
+    problem.test = test
+    return problem
 end
 
 function _allocate_history(Ω, coords)
@@ -76,7 +127,13 @@ function stokes_forms(problem::StokesProblem)
     a((u, p), (v, q)) = ∫(2 * η_of * (ε(u) ⊙ ε(v)) - (∇ ⋅ v) * p + q * (∇ ⋅ u)) * dΩ
     # The stored stress is a known eigenstress. Moving it to the right-hand side
     # leaves a viscous Stokes problem in the unknown velocity.
-    l((v, q)) = ∫(force ⋅ v - (τ_rhs ⊙ ε(v))) * dΩ
+    volume((v, q)) = ∫(force ⋅ v - (τ_rhs ⊙ ε(v))) * dΩ
+    problem.neumann_tag === nothing && return a, volume
+    # `traction` is σ·n with n the outward normal of this domain.
+    Γ = Boundary(problem.model, tags = problem.neumann_tag)
+    dΓ = Measure(Γ, problem.degree)
+    applied = _applied_traction(problem, Γ)
+    l((v, q)) = volume((v, q)) + ∫(applied ⋅ v) * dΓ
     return a, l
 end
 
