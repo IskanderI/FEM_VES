@@ -7,7 +7,7 @@ end
 One incompressible Maxwell step on a fixed mesh.
 
 `phase_at(x)` returns the 1-based index into `materials`. `udiri(x)` is the
-Dirichlet velocity on the whole boundary. `dt` is the Maxwell time step.
+Dirichlet velocity on `dirichlet_tags`. `dt` is the Maxwell time step.
 """
 mutable struct StokesProblem{D, F}
     model::DiscreteModel
@@ -190,4 +190,14 @@ end
 
 function sample_velocity(problem::StokesProblem{D}, x::NTuple{D, <:Real}) where {D}
     return sample_velocity(problem, VectorValue(float.(x)...))
+end
+
+"Pressure at a physical point. Available after `solve_stokes!`."
+function sample_pressure(problem::StokesProblem, x)
+    problem.ph === nothing && error("solve_stokes! has not been called")
+    return problem.ph(x)
+end
+
+function sample_pressure(problem::StokesProblem{D}, x::NTuple{D, <:Real}) where {D}
+    return sample_pressure(problem, VectorValue(float.(x)...))
 end

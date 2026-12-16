@@ -87,3 +87,4 @@ end
 end
 
 include("rotated_coupling.jl")
+include("free_surface.jl")

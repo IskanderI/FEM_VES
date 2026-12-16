@@ -40,6 +40,34 @@ function sinking_inclusion(; n::Integer = 16, dt = 0.25, G = Inf, radius = 0.15)
     return StokesProblem(model, materials, phase_at, udiri; dt = dt, degree = 6)
 end
 
+"""
+    rotated_inclusion(; nξ = 8, nη = 4, n_out = 3, angle = 45, free_surface = false)
+
+Unit square with the heavier rotated rectangle in the middle. Viscosity is 1
+and the density is 2 inside the rectangle and 1 outside. The walls are no-slip.
+`free_surface` opens the top.
+"""
+function rotated_inclusion(;
+        nξ::Integer = 8,
+        nη::Integer = 4,
+        n_out::Integer = 3,
+        angle::Real = 45,
+        free_surface::Bool = false,
+    )
+    split = rotated_split(; nξ = nξ, nη = nη, n_out = n_out, angle = angle)
+    free_surface && tag_free_surface!(split.model)
+    materials = (
+        _inclusion_material(1, 1.0, Inf),
+        _inclusion_material(2, 2.0, Inf),
+    )
+    frame = split.frame
+    phase_at(x) = in_slab(frame, x) ? 2 : 1
+    return StokesProblem(
+        split.model, materials, phase_at, _ -> VectorValue(0.0, 0.0);
+        dt = 1.0, degree = 4, zero_pressure_mean = !free_surface,
+    )
+end
+
 function _inclusion_material(phase, ρ, G)
     viscous = LinearViscous(; η = 1.0)
     rheology = isinf(G) ? (viscous,) : (viscous, ConstantElasticity(; G = G))

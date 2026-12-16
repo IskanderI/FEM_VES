@@ -41,6 +41,7 @@ export cartesian_box,
     solve_stokes!,
     mean_stress,
     sample_velocity,
+    sample_pressure,
     maxwell_shear_stress,
     maxwell_simple_shear,
     sinking_inclusion,
@@ -48,6 +49,8 @@ export cartesian_box,
     rectangle_split,
     solve_rectangle_coupling,
     rotated_split,
+    tag_free_surface!,
+    rotated_inclusion,
     solve_rotated_coupling
 
 end

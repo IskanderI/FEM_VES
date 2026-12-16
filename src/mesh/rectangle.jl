@@ -62,6 +62,62 @@ function tag_interface!(model)
     return model
 end
 
+"""
+    tag_free_surface!(model; height = nothing)
+
+Move the top boundary from `"boundary"` to `"free_surface"`. The top is the
+maximum of the last coordinate, unless `height` is given. A corner shared with
+a side wall stays on `"boundary"`, so the wall still owns that node. The new
+tag is left out of the Dirichlet set, which makes the top a zero-traction surface.
+"""
+function tag_free_surface!(model; height = nothing)
+    D = num_cell_dims(model)
+    topo = get_grid_topology(model)
+    labels = get_face_labeling(model)
+    coords = collect(Gridap.Geometry.get_node_coordinates(model))
+    top = height === nothing ? maximum(point -> point[D], coords) : float(height)
+    lows = ntuple(i -> minimum(point -> point[i], coords), D - 1)
+    highs = ntuple(i -> maximum(point -> point[i], coords), D - 1)
+    boundary_tag = get_tag_from_name(labels, "boundary")
+    boundary_entities = labels.tag_to_entities[boundary_tag]
+    new_entity = Int32(maximum(maximum, labels.d_to_dface_to_entity) + 1)
+    tol = 1.0e-8
+    tagged = 0
+    for d in 0:(D - 1)
+        face_vertices = Gridap.Geometry.get_faces(topo, d, 0)
+        face_entity = labels.d_to_dface_to_entity[d + 1]
+        for face in 1:Gridap.Geometry.num_faces(topo, d)
+            face_entity[face] in boundary_entities || continue
+            vertices = face_vertices[face]
+            _on_top(coords, vertices, D, top, tol) || continue
+            if d == 0 && _on_lateral_boundary(coords[first(vertices)], lows, highs, tol)
+                continue
+            end
+            face_entity[face] = new_entity
+            tagged += 1
+        end
+    end
+    tagged > 0 ||
+        throw(ArgumentError("no boundary face lies on the free surface at height $top"))
+    add_tag!(labels, "free_surface", Int32[new_entity])
+    return model
+end
+
+function _on_top(coords, vertices, vertical, height, tol)
+    for vertex in vertices
+        abs(coords[vertex][vertical] - height) ≤ tol || return false
+    end
+    return length(vertices) > 0
+end
+
+function _on_lateral_boundary(point, lows, highs, tol)
+    for i in eachindex(lows)
+        abs(point[i] - lows[i]) ≤ tol && return true
+        abs(point[i] - highs[i]) ≤ tol && return true
+    end
+    return false
+end
+
 function _cell_inside(model, box)
     x0, x1, y0, y1 = box
     centers = map(get_cell_coordinates(get_grid(model))) do vertices
