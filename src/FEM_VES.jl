@@ -2,6 +2,7 @@
     FEM_VES
 
 Incompressible Maxwell viscoelasticity on a Taylor–Hood finite-element space.
+A regularised Drucker–Prager phase adds a return map on top of that Maxwell step.
 A geodynamic model (GeoParams materials, a mesh, boundary velocity) builds a
 Stokes residual and a Jacobian; `solve_stokes!` hands that linear system to a
 solver. The default solver is a Julia sparse LU. `backend = :petsc` is the
@@ -31,6 +32,7 @@ include("mesh/rotated.jl")
 include("mesh/prism.jl")
 include("fe/spaces.jl")
 include("physics/maxwell.jl")
+include("physics/plasticity.jl")
 include("physics/stokes.jl")
 include("solver/solve.jl")
 include("solver/couple.jl")
@@ -66,6 +68,9 @@ export cartesian_box,
     rotated_surface_inclusion,
     tag_free_surface!,
     rotated_inclusion,
+    shear_band,
+    stress_invariant,
+    drucker_prager_return,
     solve_rotated_coupling,
     couple_rotated_exchange
 

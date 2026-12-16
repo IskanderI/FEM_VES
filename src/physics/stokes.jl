@@ -35,6 +35,9 @@ mutable struct StokesProblem{D, F}
     degree::Int
     inertia::Bool
     u_previous
+    plastic::Bool
+    η_q
+    η_field
 end
 
 function StokesProblem(
@@ -57,15 +60,18 @@ function StokesProblem(
     dΩ = Measure(Ω, degree)
     points = get_cell_points(dΩ)
     coords = collect(get_physical_coordinate(Ω)(points))
+    phases = PhaseProperties[PhaseProperties(material) for material in materials]
+    plastic = any(phase -> phase.plastic, phases)
     τ, τ_rhs, τ_rhs_field = _allocate_history(Ω, coords)
+    η_q, η_field = plastic ? _allocate_viscosity(Ω, coords) : (nothing, nothing)
     return StokesProblem{D, typeof(phase_at)}(
         model, trial, test, Ω, dΩ,
-        PhaseProperties[PhaseProperties(material) for material in materials],
+        phases,
         phase_at, float(dt), points, coords, τ, τ_rhs, τ_rhs_field,
         nothing, nothing,
         dirichlet_tags, zero_pressure_mean, neumann_tag,
         BoundaryTraction(_ -> VectorValue(ntuple(_ -> 0.0, D)...)),
-        Int(degree), inertia, nothing,
+        Int(degree), inertia, nothing, plastic, η_q, η_field,
     )
 end
 
@@ -124,6 +130,14 @@ function _allocate_history(::Val{D}, Ω, coords) where {D}
     return τ, τ_rhs, τ_rhs_field
 end
 
+function _allocate_viscosity(Ω, coords)
+    η_q = Vector{Vector{Float64}}(undef, length(coords))
+    for i in eachindex(coords)
+        η_q[i] = ones(length(coords[i]))
+    end
+    return η_q, CellField(map(QPointField, η_q), Ω, PhysicalDomain())
+end
+
 function _phase(problem::StokesProblem, x)
     id = problem.phase_at(x)
     return problem.phases[id]
@@ -134,9 +148,14 @@ function stokes_forms(problem::StokesProblem)
     Ω = problem.Ω
     dt = problem.dt
     D = num_cell_dims(problem.model)
-    η_of = CellField(Ω) do x
-        phase = _phase(problem, x)
-        return effective_viscosity(phase.η, phase.G, dt)
+    # A plastic step replaces this with the return-mapped viscosity α η_ve.
+    η_of = if problem.plastic
+        problem.η_field
+    else
+        CellField(Ω) do x
+            phase = _phase(problem, x)
+            return effective_viscosity(phase.η, phase.G, dt)
+        end
     end
     force = CellField(Ω) do x
         return body_force(_phase(problem, x), Val(D))
@@ -190,6 +209,7 @@ end
 
 "Replace the stored stress with the Maxwell update of the solved strain rate."
 function update_stress!(problem::StokesProblem, uh)
+    problem.plastic && return _store_plastic_stress!(problem, uh)
     strains = collect(ε(uh)(problem.points))
     dt = problem.dt
     for cell in eachindex(problem.τ)
@@ -199,6 +219,47 @@ function update_stress!(problem::StokesProblem, uh)
             problem.τ[cell][q] = maxwell_stress(
                 strains[cell][q], problem.τ[cell][q], phase.η, phase.G, dt,
             )
+        end
+    end
+    return nothing
+end
+
+"Scale the Maxwell viscosity and the history stress by the current return map."
+function refresh_plastic!(problem::StokesProblem)
+    dt = problem.dt
+    strains = problem.uh === nothing ? nothing : collect(ε(problem.uh)(problem.points))
+    pressures = problem.ph === nothing ? nothing : collect(problem.ph(problem.points))
+    for cell in eachindex(problem.τ)
+        xs = problem.coords[cell]
+        for q in eachindex(problem.τ[cell])
+            phase = _phase(problem, xs[q])
+            εq = strains === nothing ? zero(problem.τ[cell][q]) : strains[cell][q]
+            pressure = pressures === nothing ? 0.0 : pressures[cell][q]
+            trial = maxwell_stress(εq, problem.τ[cell][q], phase.η, phase.G, dt)
+            correction = drucker_prager_return(trial, pressure, phase, dt)
+            η_ve = effective_viscosity(phase.η, phase.G, dt)
+            problem.η_q[cell][q] = correction.α * η_ve
+            factor = isinf(phase.G) ? 0.0 : correction.α * η_ve / (phase.G * dt)
+            problem.τ_rhs[cell][q] = factor * problem.τ[cell][q]
+        end
+    end
+    return nothing
+end
+
+"Store the return-mapped stress α times the Maxwell trial stress."
+function _store_plastic_stress!(problem::StokesProblem, uh)
+    strains = collect(ε(uh)(problem.points))
+    pressures = collect(problem.ph(problem.points))
+    dt = problem.dt
+    for cell in eachindex(problem.τ)
+        xs = problem.coords[cell]
+        for q in eachindex(problem.τ[cell])
+            phase = _phase(problem, xs[q])
+            trial = maxwell_stress(
+                strains[cell][q], problem.τ[cell][q], phase.η, phase.G, dt,
+            )
+            correction = drucker_prager_return(trial, pressures[cell][q], phase, dt)
+            problem.τ[cell][q] = correction.α * trial
         end
     end
     return nothing

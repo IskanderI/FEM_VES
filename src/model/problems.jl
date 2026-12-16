@@ -115,6 +115,59 @@ function rotated_surface_inclusion(;
     )
 end
 
+"""
+    shear_band(; n = 16, dimension = 2, plastic = true)
+
+Pure shear of a unit box around a soft inclusion of radius 0.1. This is the
+JustRelax shear-band test, which is the Kaus / Lemiale / pTatin benchmark.
+Both phases use one regularised Drucker–Prager law: friction 30°, dilation 0,
+cohesion `1.6 / cos(30°)`, so the yield stress at zero pressure is 1.6, and
+`η_vp = 0.01`. The shear modulus is 1 outside the inclusion and 0.5 inside.
+`dt = 0.25`. The boundary velocity is the pure shear `(x, −y)` in 2D and
+`(x, 0, −z)` in 3D. `plastic = false` drops the yield law and leaves Maxwell.
+"""
+function shear_band(; n::Integer = 16, dimension::Integer = 2, plastic::Bool = true)
+    ϕ = 30.0
+    C = 1.6 / cosd(ϕ)
+    materials = (
+        _shear_band_material(1.0, C, ϕ, plastic),
+        _shear_band_material(0.5, C, ϕ, plastic),
+    )
+    dimension == 2 || dimension == 3 || throw(ArgumentError("shear_band dimension is 2 or 3"))
+    model, phase_at, udiri = _shear_setup(Val(dimension), n)
+    return StokesProblem(model, materials, phase_at, udiri; dt = 0.25, degree = 4)
+end
+
+function _shear_setup(::Val{2}, n)
+    radius2 = 0.1^2
+    model = cartesian_box((0.0, 1.0, 0.0, 1.0), (n, n))
+    udiri(x) = VectorValue(x[1], -x[2])
+    phase_at(x) = (x[1] - 0.5)^2 + (x[2] - 0.5)^2 <= radius2 ? 2 : 1
+    return model, phase_at, udiri
+end
+
+function _shear_setup(::Val{3}, n)
+    radius2 = 0.1^2
+    model = cartesian_box((0.0, 1.0, 0.0, 1.0, 0.0, 1.0), (n, n, n))
+    udiri(x) = VectorValue(x[1], 0.0, -x[3])
+    phase_at(x) = (x[1] - 0.5)^2 + (x[2] - 0.5)^2 + (x[3] - 0.5)^2 <= radius2 ? 2 : 1
+    return model, phase_at, udiri
+end
+
+function _shear_band_material(G, C, ϕ, plastic)
+    viscous = LinearViscous(; η = 1.0)
+    elastic = ConstantElasticity(; G = G, Kb = 5.0)
+    rheology = plastic ?
+        (viscous, elastic, DruckerPrager_regularised(; C = C, ϕ = ϕ, η_vp = 1.0e-2, Ψ = 0.0)) :
+        (viscous, elastic)
+    return SetMaterialParams(;
+        Phase = 1,
+        Density = ConstantDensity(; ρ = 0.0),
+        Gravity = ConstantGravity(; g = 0.0),
+        CompositeRheology = CompositeRheology(rheology),
+    )
+end
+
 function _inclusion_material(phase, ρ, G)
     viscous = LinearViscous(; η = 1.0)
     rheology = isinf(G) ? (viscous,) : (viscous, ConstantElasticity(; G = G))
