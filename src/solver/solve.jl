@@ -25,5 +25,7 @@ function solve_stokes!(problem::StokesProblem; backend::Symbol = :julia)
     problem.uh = uh
     problem.ph = ph
     update_stress!(problem, uh)
+    # The next inertial step reads this velocity as v_old.
+    problem.inertia && (problem.u_previous = uh)
     return uh, ph
 end

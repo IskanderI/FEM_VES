@@ -7,7 +7,10 @@ end
 One incompressible Maxwell step on a fixed mesh.
 
 `phase_at(x)` returns the 1-based index into `materials`. `udiri(x)` is the
-Dirichlet velocity on `dirichlet_tags`. `dt` is the Maxwell time step.
+Dirichlet velocity on `dirichlet_tags`. `dt` is the Maxwell time step. With
+`inertia = true` the momentum balance also carries the backward-Euler term
+`ρ (v - v_old) / dt`, using the velocity from the previous step. `v_old` starts
+at rest; `set_initial_velocity!` replaces it before the first step.
 """
 mutable struct StokesProblem{D, F}
     model::DiscreteModel
@@ -30,6 +33,8 @@ mutable struct StokesProblem{D, F}
     neumann_tag
     traction::BoundaryTraction
     degree::Int
+    inertia::Bool
+    u_previous
 end
 
 function StokesProblem(
@@ -42,6 +47,7 @@ function StokesProblem(
         dirichlet_tags = "boundary",
         zero_pressure_mean::Bool = true,
         neumann_tag = nothing,
+        inertia::Bool = false,
     )
     D = num_cell_dims(model)
     trial, test = taylor_hood_spaces(
@@ -59,8 +65,22 @@ function StokesProblem(
         nothing, nothing,
         dirichlet_tags, zero_pressure_mean, neumann_tag,
         BoundaryTraction(_ -> VectorValue(ntuple(_ -> 0.0, D)...)),
-        Int(degree),
+        Int(degree), inertia, nothing,
     )
+end
+
+"Store the velocity that the next inertial step uses as `v_old`."
+function set_initial_velocity!(problem::StokesProblem, velocity)
+    problem.u_previous = interpolate_everywhere(velocity, problem.trial.spaces[1])
+    return problem
+end
+
+function _previous_velocity(problem)
+    problem.u_previous === nothing || return problem.u_previous
+    D = num_cell_dims(problem.model)
+    return CellField(problem.Ω) do x
+        return VectorValue(ntuple(_ -> 0.0, D)...)
+    end
 end
 
 function _applied_traction(problem, Γ)
@@ -122,10 +142,30 @@ function stokes_forms(problem::StokesProblem)
         return body_force(_phase(problem, x), Val(D))
     end
     τ_rhs = problem.τ_rhs_field
-    a((u, p), (v, q)) = ∫(2 * η_of * (ε(u) ⊙ ε(v)) - (∇ ⋅ v) * p + q * (∇ ⋅ u)) * dΩ
+    # Physical inertia ρ(v − v_old)/dt, as in the JustRelax / LaMEM momentum residual.
+    # The Maxwell stress update itself is unchanged. A zero factor leaves the Stokes form.
+    inv_dt = problem.inertia && isfinite(dt) && dt > 0 ? inv(dt) : 0.0
+    ρ_dt = u_old = nothing
+    if !iszero(inv_dt)
+        ρ_dt = CellField(Ω) do x
+            return _phase(problem, x).ρ * inv_dt
+        end
+        u_old = _previous_velocity(problem)
+    end
+    viscous((u, p), (v, q)) = ∫(2 * η_of * (ε(u) ⊙ ε(v)) - (∇ ⋅ v) * p + q * (∇ ⋅ u)) * dΩ
     # The stored stress is a known eigenstress. Moving it to the right-hand side
     # leaves a viscous Stokes problem in the unknown velocity.
-    volume((v, q)) = ∫(force ⋅ v - (τ_rhs ⊙ ε(v))) * dΩ
+    history((v, q)) = ∫(force ⋅ v - (τ_rhs ⊙ ε(v))) * dΩ
+    a((u, p), (v, q)) = begin
+        base = viscous((u, p), (v, q))
+        iszero(inv_dt) && return base
+        return base + ∫(ρ_dt * (u ⋅ v)) * dΩ
+    end
+    volume((v, q)) = begin
+        base = history((v, q))
+        iszero(inv_dt) && return base
+        return base + ∫(ρ_dt * (u_old ⋅ v)) * dΩ
+    end
     problem.neumann_tag === nothing && return a, volume
     # `traction` is σ·n with n the outward normal of this domain.
     Γ = Boundary(problem.model, tags = problem.neumann_tag)
