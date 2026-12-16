@@ -85,6 +85,106 @@ function solve_rotated_coupling(;
     )
 end
 
+"""
+    couple_rotated_exchange(; exchange, nξ = 8, nη = 4, n_out = 3, angle = 45, maxiter = 25, ω = 0.5)
+
+Closed unit box, same rotated rectangle as `solve_rotated_coupling`. The frame is
+the FEM problem. `exchange(outer, coordinates, geometry)` replaces the inner FEM
+solve: it returns `(proposed, interior_velocity)`, where `proposed` is the
+geographic traction applied on the outer side of the cut, flattened `x, y` at
+each quadrature point of `coordinates`, and `interior_velocity(point)` is the
+geographic velocity inside the rectangle. The monolithic FEM solve of the whole
+mesh is the reference. The free surface stays closed.
+"""
+function couple_rotated_exchange(;
+        exchange,
+        nξ::Integer = 8,
+        nη::Integer = 4,
+        n_out::Integer = 3,
+        half_length::Real = 0.25,
+        half_width::Real = 0.125,
+        angle::Real = 45,
+        maxiter::Integer = 25,
+        ω::Real = 0.5,
+        verbose::Bool = false,
+    )
+    split = rotated_split(;
+        nξ = nξ,
+        nη = nη,
+        n_out = n_out,
+        half_length = half_length,
+        half_width = half_width,
+        angle = angle,
+    )
+    frame = split.frame
+    geometry = CutGeometry(
+        point -> in_slab(frame, point),
+        point -> slab_normal(frame, point),
+        point -> on_slab_boundary(frame, point),
+        frame.center - frame.b * frame.ey,
+    )
+    materials = _rectangle_materials()
+    inside(point) = geometry.inside(point) ? 2 : 1
+    monolithic = StokesProblem(
+        split.model, materials, inside, _ -> VectorValue(0.0, 0.0); dt = 1.0, degree = 4,
+    )
+    solve_stokes!(monolithic)
+    outer = StokesProblem(
+        split.outer, materials, _ -> 1, _ -> VectorValue(0.0, 0.0);
+        dt = 1.0, degree = 4, dirichlet_tags = "boundary", zero_pressure_mean = false,
+        neumann_tag = "interface",
+    )
+    interface = Boundary(split.outer, tags = "interface")
+    coordinates = collect(
+        get_physical_coordinate(interface)(get_cell_points(Measure(interface, outer.degree))),
+    )
+    samples = [zeros(VectorValue{2, Float64}, length(cell)) for cell in coordinates]
+    outer.traction.f = samples
+    ntraction = 2 * sum(length, coordinates)
+    history_g = Vector{Vector{Float64}}()
+    history_r = Vector{Vector{Float64}}()
+    velocity_error = Inf
+    best_error = Inf
+    best_traction = Float64[]
+    stalled = 0
+    iterations = 0
+    interior_velocity = point -> VectorValue(0.0, 0.0)
+    for iter in 1:maxiter
+        iterations = iter
+        solve_stokes!(outer)
+        proposed, interior_velocity = exchange(outer, coordinates, geometry)
+        length(proposed) == ntraction || throw(
+            ArgumentError(
+                "exchange returned $(length(proposed)) traction values, expected $ntraction",
+            ),
+        )
+        applied = _flatten_traction(samples)
+        velocity_error = _velocity_error_from(monolithic, outer, interior_velocity, geometry)
+        verbose && println("couple ", iter, "  |ΔV|/|V| = ", velocity_error)
+        if velocity_error < best_error * 0.99
+            best_error = velocity_error
+            best_traction = applied
+            stalled = 0
+        else
+            stalled += 1
+        end
+        (velocity_error < 1.0e-3 || (best_error < 1.0e-2 && stalled >= 2)) && break
+        updated = _anderson(
+            history_g, history_r, applied, proposed .- applied; depth = 8, β = float(ω),
+        )
+        _scatter_traction!(samples, updated)
+    end
+    if best_error < velocity_error
+        _scatter_traction!(samples, best_traction)
+        solve_stokes!(outer)
+        _, interior_velocity = exchange(outer, coordinates, geometry)
+        velocity_error = _velocity_error_from(monolithic, outer, interior_velocity, geometry)
+    end
+    return (;
+        monolithic, outer, split, iterations, velocity_error, interior_velocity,
+    )
+end
+
 function _solve_coupling(model, inner_model, outer_model, split, geometry; maxiter, ω, verbose)
     materials = _rectangle_materials()
     inside(point) = geometry.inside(point) ? 2 : 1
@@ -291,6 +391,22 @@ function _inner_traction(gradient, pressure, point, geometry, shift)
     grad = gradient(inside)
     strain = 0.5 * (grad + transpose(grad))
     return (2 * strain - pressure(inside) * one(strain)) ⋅ normal + shift * normal
+end
+
+function _velocity_error_from(monolithic, outer, interior_velocity, geometry)
+    reference = _sampler(monolithic.uh)
+    outer_velocity = _sampler(outer.uh)
+    scale = 0.0
+    mismatch = 0.0
+    for i in 1:9, j in 1:9
+        point = VectorValue(i / 10, j / 10)
+        reference_value = reference(point)
+        coupled = geometry.inside(point) ? interior_velocity(point) : outer_velocity(point)
+        scale = max(scale, sqrt(reference_value ⋅ reference_value))
+        difference = coupled - reference_value
+        mismatch = max(mismatch, sqrt(difference ⋅ difference))
+    end
+    return mismatch / max(scale, eps())
 end
 
 function _velocity_error(monolithic, outer, inner, geometry)

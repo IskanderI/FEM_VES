@@ -53,6 +53,7 @@ export cartesian_box,
     rotated_surface_inclusion,
     tag_free_surface!,
     rotated_inclusion,
-    solve_rotated_coupling
+    solve_rotated_coupling,
+    couple_rotated_exchange
 
 end
