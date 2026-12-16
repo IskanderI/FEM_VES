@@ -26,12 +26,17 @@ using GeoParams
 include("model/materials.jl")
 include("mesh/cartesian.jl")
 include("mesh/rectangle.jl")
+include("mesh/brick.jl")
 include("mesh/rotated.jl")
+include("mesh/prism.jl")
 include("fe/spaces.jl")
 include("physics/maxwell.jl")
 include("physics/stokes.jl")
 include("solver/solve.jl")
 include("solver/couple.jl")
+include("solver/couple3d.jl")
+include("solver/hexsample.jl")
+include("solver/couple_prism.jl")
 include("model/problems.jl")
 
 export cartesian_box,
@@ -48,6 +53,12 @@ export cartesian_box,
     effective_viscosity,
     rectangle_split,
     solve_rectangle_coupling,
+    brick_split,
+    solve_brick_coupling,
+    couple_brick_exchange,
+    prism_split,
+    solve_prism_coupling,
+    couple_prism_exchange,
     rotated_split,
     rotated_surface_layers,
     rotated_surface_inclusion,

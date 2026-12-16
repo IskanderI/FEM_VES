@@ -17,11 +17,11 @@ struct RectangleCoupling{S}
     velocity_error::Float64
 end
 
-struct CutGeometry{I, N, B}
+struct CutGeometry{I, N, B, P}
     inside::I
     normal::N
     on_boundary::B
-    pin::VectorValue{2, Float64}
+    pin::P
 end
 
 function solve_rectangle_coupling(;

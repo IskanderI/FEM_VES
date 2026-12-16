@@ -86,6 +86,8 @@ end
     @test abs(coupled - monolithic) / abs(monolithic) < 0.02
 end
 
+include("brick_coupling.jl")
+include("prism_coupling.jl")
 include("rotated_coupling.jl")
 include("free_surface.jl")
 include("surface_layers.jl")
