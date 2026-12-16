@@ -49,6 +49,8 @@ export cartesian_box,
     rectangle_split,
     solve_rectangle_coupling,
     rotated_split,
+    rotated_surface_layers,
+    rotated_surface_inclusion,
     tag_free_surface!,
     rotated_inclusion,
     solve_rotated_coupling

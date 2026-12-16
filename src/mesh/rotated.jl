@@ -33,23 +33,104 @@ function rotated_split(;
         half_width::Real = 0.125,
         angle::Real = 45,
     )
-    iseven(nξ) && iseven(nη) ||
-        throw(ArgumentError("nξ and nη must be even so each side has a midpoint node"))
-    nξ > 0 && nη > 0 && n_out > 0 ||
-        throw(ArgumentError("element counts must be positive"))
-    frame = _slab_frame(half_length, half_width, angle)
-    nodes = Vector{VectorValue{2, Float64}}()
-    index = Dict{NTuple{2, Int}, Int}()
-    cells = Vector{Vector{Int32}}()
-    _emit_rectangle!(cells, nodes, index, frame, Int(nξ), Int(nη))
-    n_inner = length(cells)
-    _emit_frame!(cells, nodes, index, frame, Int(nξ), Int(nη), Int(n_out))
+    nodes, _, cells, n_inner, frame = _rotated_body(;
+        nξ = nξ,
+        nη = nη,
+        n_out = n_out,
+        half_length = half_length,
+        half_width = half_width,
+        angle = angle,
+    )
     mask = [trues(n_inner); falses(length(cells) - n_inner)]
     model = _quad_model(nodes, cells)
     _check_cut(model, mask, frame)
     inner = _detach(tag_interface!(restrict(model, mask)))
     outer = _detach(tag_interface!(restrict(model, .!mask)))
     return RotatedSplit(model, inner, outer, frame)
+end
+
+"""
+Rotated box with a conforming lid on the original top.
+
+The rectangle and the eight frame blocks are the `rotated_split` mesh. Ten
+layers are added above `y = 1`, welded to the nodes already on that edge, so
+the interior geometry does not change. Layer 1 is the thinnest and its top
+boundary is the free surface. The lid follows
+`y = 1 + band + amplitude * sin(π x)^2`, flat against the side walls and
+highest at the center.
+"""
+struct SurfaceLayerMesh{G}
+    grid::G
+    region::Vector{Int}
+    surface_layer::Vector{Int}
+    frame::SlabFrame
+end
+
+function rotated_surface_layers(;
+        nξ::Integer = 16,
+        nη::Integer = 8,
+        n_out::Integer = 6,
+        half_length::Real = 0.25,
+        half_width::Real = 0.125,
+        angle::Real = 45,
+        layers::Integer = 10,
+        band::Real = 0.1,
+        growth::Real = 4,
+        amplitude::Real = 0.04,
+    )
+    layers >= 2 || throw(ArgumentError("the surface lid needs at least two layers"))
+    band > 0 || throw(ArgumentError("the surface lid thickness must be positive"))
+    growth > 1 || throw(ArgumentError("the surface layers must thicken toward the box"))
+    amplitude >= 0 || throw(ArgumentError("the topographic amplitude must be non-negative"))
+    nodes, index, cells, n_inner, frame = _rotated_body(;
+        nξ = nξ,
+        nη = nη,
+        n_out = n_out,
+        half_length = half_length,
+        half_width = half_width,
+        angle = angle,
+    )
+    n_body = length(cells)
+    mask = [trues(n_inner); falses(n_body - n_inner)]
+    chain = _top_chain(_quad_model(nodes, cells), mask, frame)
+    ordinates = _graded_ordinates(Int(layers), Float64(growth))
+    column = Matrix{Int}(undef, length(chain), Int(layers) + 1)
+    for i in eachindex(chain)
+        column[i, 1] = chain[i]
+    end
+    for level in 2:size(column, 2)
+        fraction = ordinates[level]
+        for i in eachindex(chain)
+            x = nodes[chain[i]][1]
+            height = band + amplitude * sin(π * x)^2
+            column[i, level] = _weld!(nodes, index, VectorValue(x, 1 + fraction * height))
+        end
+    end
+    surface_layer = zeros(Int, n_body)
+    for level in 1:Int(layers)
+        layer_id = Int(layers) - level + 1
+        for edge in 1:(length(chain) - 1)
+            bottom_left = column[edge, level]
+            bottom_right = column[edge + 1, level]
+            top_right = column[edge + 1, level + 1]
+            top_left = column[edge, level + 1]
+            corners = (
+                nodes[bottom_left],
+                nodes[bottom_right],
+                nodes[top_right],
+                nodes[top_left],
+            )
+            _assert_convex(corners, "surface layer")
+            push!(cells, Int32[bottom_left, bottom_right, top_left, top_right])
+            push!(surface_layer, layer_id)
+        end
+    end
+    region = Vector{Int}(undef, length(cells))
+    region[1:n_inner] .= 1
+    region[(n_inner + 1):n_body] .= 2
+    region[(n_body + 1):end] .= 3
+    grid = UnstructuredGrid(nodes, Table(cells), [QUAD4], fill(Int8(1), length(cells)))
+    return SurfaceLayerMesh(grid, region, surface_layer, frame)
 end
 
 function _slab_frame(half_length, half_width, angle)
@@ -273,9 +354,88 @@ function _assert_convex(corners, name)
 end
 
 function _quad_model(nodes, cells)
-    grid = UnstructuredGrid(nodes, Table(cells), [QUAD4], fill(Int8(1), length(cells)))
+    return _model_from_grid(
+        UnstructuredGrid(nodes, Table(cells), [QUAD4], fill(Int8(1), length(cells))),
+    )
+end
+
+function _model_from_grid(grid)
     topology = UnstructuredGridTopology(grid)
     return UnstructuredDiscreteModel(grid, topology, FaceLabeling(topology))
+end
+
+function _rotated_body(;
+        nξ::Integer,
+        nη::Integer,
+        n_out::Integer,
+        half_length::Real,
+        half_width::Real,
+        angle::Real,
+    )
+    iseven(nξ) && iseven(nη) ||
+        throw(ArgumentError("nξ and nη must be even so each side has a midpoint node"))
+    nξ > 0 && nη > 0 && n_out > 0 ||
+        throw(ArgumentError("element counts must be positive"))
+    frame = _slab_frame(half_length, half_width, angle)
+    nodes = Vector{VectorValue{2, Float64}}()
+    index = Dict{NTuple{2, Int}, Int}()
+    cells = Vector{Vector{Int32}}()
+    _emit_rectangle!(cells, nodes, index, frame, Int(nξ), Int(nη))
+    n_inner = length(cells)
+    _emit_frame!(cells, nodes, index, frame, Int(nξ), Int(nη), Int(n_out))
+    return nodes, index, cells, n_inner, frame
+end
+
+function _top_chain(model, mask, frame)
+    _check_cut(model, mask, frame)
+    topo = get_grid_topology(model)
+    coords = Gridap.Geometry.get_node_coordinates(model)
+    vertices_of = Gridap.Geometry.get_faces(topo, 1, 0)
+    boundary = get_isboundary_face(topo, 1)
+    nxt = Dict{Int, Int}()
+    for edge in 1:Gridap.Geometry.num_faces(topo, 1)
+        boundary[edge] || continue
+        verts = vertices_of[edge]
+        length(verts) == 2 || continue
+        left = Int(verts[1])
+        right = Int(verts[2])
+        on_top =
+            abs(coords[left][2] - 1) <= 1.0e-8 && abs(coords[right][2] - 1) <= 1.0e-8
+        on_top || continue
+        if coords[left][1] > coords[right][1]
+            left, right = right, left
+        end
+        haskey(nxt, left) && throw(ArgumentError("the top boundary branches at a node"))
+        nxt[left] = right
+    end
+    isempty(nxt) && throw(ArgumentError("the rotated box has no top edge to refine"))
+    used = Set(values(nxt))
+    starts = [node for node in keys(nxt) if node ∉ used]
+    length(starts) == 1 || throw(ArgumentError("the top boundary is not a single curve"))
+    chain = Int[starts[1]]
+    while haskey(nxt, chain[end])
+        push!(chain, nxt[chain[end]])
+        length(chain) <= length(nxt) + 1 || throw(ArgumentError("the top boundary loops"))
+    end
+    length(chain) == length(nxt) + 1 ||
+        throw(ArgumentError("the top boundary does not connect the two top corners"))
+    abs(coords[chain[1]][1]) <= 1.0e-8 && abs(coords[chain[end]][1] - 1) <= 1.0e-8 ||
+        throw(ArgumentError("the top boundary does not run from x = 0 to x = 1"))
+    return chain
+end
+
+function _graded_ordinates(layers, growth)
+    steps = [growth^((layers - level) / (layers - 1)) for level in 1:layers]
+    total = sum(steps)
+    ordinates = Vector{Float64}(undef, layers + 1)
+    ordinates[1] = 0.0
+    running = 0.0
+    for level in 1:layers
+        running += steps[level] / total
+        ordinates[level + 1] = running
+    end
+    ordinates[end] = 1.0
+    return ordinates
 end
 
 function _check_cut(model, mask, frame)
