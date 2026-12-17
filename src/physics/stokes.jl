@@ -38,6 +38,16 @@ mutable struct StokesProblem{D, F}
     plastic::Bool
     η_q
     η_field
+    rsf::Bool
+    composites
+    Ω_q
+    b_q
+    Vp_q
+    P_confining::Float64
+    η_min::Float64
+    η_max::Float64
+    dt_rsf::Float64
+    Vp_max::Float64
 end
 
 function StokesProblem(
@@ -51,6 +61,10 @@ function StokesProblem(
         zero_pressure_mean::Bool = true,
         neumann_tag = nothing,
         inertia::Bool = false,
+        state_init = nothing,
+        b_profiles = nothing,
+        P_confining::Real = 0.0,
+        viscosity_cutoff::NTuple{2, Real} = (-Inf, Inf),
     )
     D = num_cell_dims(model)
     trial, test = taylor_hood_spaces(
@@ -61,9 +75,15 @@ function StokesProblem(
     points = get_cell_points(dΩ)
     coords = collect(get_physical_coordinate(Ω)(points))
     phases = PhaseProperties[PhaseProperties(material) for material in materials]
+    composites = [rate_state_composite(material) for material in materials]
     plastic = any(phase -> phase.plastic, phases)
+    rsf = any(!isnothing, composites)
+    rsf && plastic && error("a phase cannot combine Drucker–Prager plasticity with rate-and-state friction")
     τ, τ_rhs, τ_rhs_field = _allocate_history(Ω, coords)
-    η_q, η_field = plastic ? _allocate_viscosity(Ω, coords) : (nothing, nothing)
+    η_q, η_field = (plastic || rsf) ? _allocate_viscosity(Ω, coords) : (nothing, nothing)
+    Ω_q, b_q, Vp_q = rsf ?
+        _rate_state_fields(coords, phase_at, composites, state_init, b_profiles) :
+        (nothing, nothing, nothing)
     return StokesProblem{D, typeof(phase_at)}(
         model, trial, test, Ω, dΩ,
         phases,
@@ -72,7 +92,42 @@ function StokesProblem(
         dirichlet_tags, zero_pressure_mean, neumann_tag,
         BoundaryTraction(_ -> VectorValue(ntuple(_ -> 0.0, D)...)),
         Int(degree), inertia, nothing, plastic, η_q, η_field,
+        rsf, composites, Ω_q, b_q, Vp_q, float(P_confining),
+        float(viscosity_cutoff[1]), float(viscosity_cutoff[2]), Inf, 0.0,
     )
+end
+
+function _rate_state_fields(coords, phase_at, composites, state_init, b_profiles)
+    nphases = length(composites)
+    state = state_init === nothing ? ntuple(_ -> 0.0, nphases) : state_init
+    profiles = b_profiles === nothing ? ntuple(_ -> nothing, nphases) : b_profiles
+    length(state) == nphases || throw(
+        ArgumentError("state_init needs one value per phase"),
+    )
+    length(profiles) == nphases || throw(
+        ArgumentError("b_profiles needs one entry per phase"),
+    )
+    Ω_q = Vector{Vector{Float64}}(undef, length(coords))
+    b_q = Vector{Vector{Float64}}(undef, length(coords))
+    Vp_q = Vector{Vector{Float64}}(undef, length(coords))
+    for cell in eachindex(coords)
+        xs = coords[cell]
+        Ω_q[cell] = zeros(length(xs))
+        b_q[cell] = zeros(length(xs))
+        Vp_q[cell] = zeros(length(xs))
+        for q in eachindex(xs)
+            id = phase_at(xs[q])
+            Ω_q[cell][q] = state[id]
+            composite = composites[id]
+            composite === nothing && continue
+            law = rate_state_element(composite)
+            profile = profiles[id]
+            b_q[cell][q] = profile === nothing ?
+                float(law.b.val) :
+                rate_state_profile(xs[q][1], profile[1], profile[2])
+        end
+    end
+    return Ω_q, b_q, Vp_q
 end
 
 "Store the velocity that the next inertial step uses as `v_old`."
@@ -149,7 +204,7 @@ function stokes_forms(problem::StokesProblem)
     dt = problem.dt
     D = num_cell_dims(problem.model)
     # A plastic step replaces this with the return-mapped viscosity α η_ve.
-    η_of = if problem.plastic
+    η_of = if problem.plastic || problem.rsf
         problem.η_field
     else
         CellField(Ω) do x
@@ -244,6 +299,111 @@ function refresh_plastic!(problem::StokesProblem)
         end
     end
     return nothing
+end
+
+"Confining pressure plus the dynamic pressure, floored the way JustRelax floors it."
+function _friction_pressure(problem, dynamic)
+    return max(abs(problem.P_confining + dynamic), 1.0e3)
+end
+
+"Creep viscosity and the Maxwell history stress at the frozen rate-and-state."
+function refresh_rate_state!(problem::StokesProblem)
+    dt = problem.dt
+    strains = problem.uh === nothing ? nothing : collect(ε(problem.uh)(problem.points))
+    pressures = problem.ph === nothing ? nothing : collect(problem.ph(problem.points))
+    for cell in eachindex(problem.τ)
+        xs = problem.coords[cell]
+        for q in eachindex(problem.τ[cell])
+            phase = _phase(problem, xs[q])
+            id = problem.phase_at(xs[q])
+            εq = strains === nothing ? zero(problem.τ[cell][q]) : strains[cell][q]
+            dynamic = pressures === nothing ? 0.0 : pressures[cell][q]
+            η_creep = _creep_viscosity(problem, id, phase, εq, problem.τ[cell][q], dynamic, cell, q)
+            problem.η_q[cell][q] = effective_viscosity(η_creep, phase.G, dt)
+            problem.τ_rhs[cell][q] = history_factor(η_creep, phase.G, dt) * problem.τ[cell][q]
+        end
+    end
+    return nothing
+end
+
+function _creep_viscosity(problem, id, phase, εq, τ_old, dynamic, cell, q)
+    composite = problem.composites[id]
+    composite === nothing && return phase.η
+    rate = rate_state_invariant(trial_rate(εq, τ_old, phase.G, problem.dt))
+    η = rate_state_creep_viscosity(
+        composite, rate;
+        P = _friction_pressure(problem, dynamic),
+        Ω = problem.Ω_q[cell][q],
+        b = problem.b_q[cell][q],
+        dt = problem.dt,
+    )
+    return clamp(η, problem.η_min, problem.η_max)
+end
+
+"Store the series stress and advance Ω from the frictional slip rate."
+function _store_rate_state!(problem::StokesProblem, uh)
+    strains = collect(ε(uh)(problem.points))
+    pressures = collect(problem.ph(problem.points))
+    dt = problem.dt
+    dt_rsf = Inf
+    Vp_max = 0.0
+    for cell in eachindex(problem.τ)
+        xs = problem.coords[cell]
+        for q in eachindex(problem.τ[cell])
+            phase = _phase(problem, xs[q])
+            id = problem.phase_at(xs[q])
+            τ_old = problem.τ[cell][q]
+            trial = trial_rate(strains[cell][q], τ_old, phase.G, dt)
+            η_creep = _creep_viscosity(
+                problem, id, phase, strains[cell][q], τ_old, pressures[cell][q], cell, q,
+            )
+            η_ve = effective_viscosity(η_creep, phase.G, dt)
+            τ_new = 2 * η_ve * trial
+            problem.τ[cell][q] = τ_new
+            problem.η_q[cell][q] = η_ve
+            composite = problem.composites[id]
+            composite === nothing && continue
+            step = _advance_state!(
+                problem, composite, phase, τ_new, pressures[cell][q], cell, q,
+            )
+            dt_rsf = min(dt_rsf, step.dt)
+            Vp_max = max(Vp_max, step.Vp)
+        end
+    end
+    problem.dt_rsf = dt_rsf
+    problem.Vp_max = Vp_max
+    return nothing
+end
+
+function _advance_state!(problem, composite, phase, τ_new, dynamic, cell, q)
+    law = rate_state_element(composite)
+    pressure = _friction_pressure(problem, dynamic)
+    b = problem.b_q[cell][q]
+    Ω_old = problem.Ω_q[cell][q]
+    τII = rate_state_invariant(τ_new)
+    ε_friction = float(GeoParams.compute_εII(law, τII; P = pressure, Ω_old = Ω_old, b = b))
+    ε_friction = (isfinite(ε_friction) && ε_friction > 0) ? ε_friction : 0.0
+    Wf = float(law.D.val)
+    Vp = 2 * Wf * ε_friction
+    Vp = isfinite(Vp) ? min(Vp, 100.0) : 100.0
+    Ω_new = float(GeoParams.update_Ω(
+        law; ε = ε_friction, Vp = Vp, Ω_old = Ω_old, dt = problem.dt, b = b,
+    ))
+    isfinite(Ω_new) && (problem.Ω_q[cell][q] = Ω_new)
+    problem.Vp_q[cell][q] = Vp
+    step = rate_state_dt(;
+        Wf = Wf,
+        L = float(law.L.val),
+        V0 = float(law.V₀.val),
+        a = float(law.a.val),
+        b = b,
+        G = phase.G,
+        ν = float(poisson_ratio_of(composite)),
+        P = pressure,
+        Vp = Vp,
+        Ω = problem.Ω_q[cell][q],
+    )
+    return (dt = step, Vp = Vp)
 end
 
 "Store the return-mapped stress α times the Maxwell trial stress."

@@ -2,7 +2,7 @@
 
 julia_version = "1.12.6"
 manifest_format = "2.0"
-project_hash = "81b98bf56b1930a344781ead5c5a52a0c0777a0d"
+project_hash = "6bdde1ab195eb6c7e265e68d1e359f1d8b1950bf"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -425,7 +425,7 @@ uuid = "f43a241f-c20a-4ad4-852c-f6b1247861c6"
 version = "1.7.0"
 
 [[deps.FEM_VES]]
-deps = ["GeoParams", "Gridap"]
+deps = ["GeoParams", "Gridap", "LinearAlgebra", "SparseArrays"]
 path = "."
 uuid = "7c3e1a90-6b2d-4f58-9c14-2e8a5d0b6f31"
 version = "0.1.0"
@@ -523,9 +523,11 @@ version = "1.2.2"
 
 [[deps.GeoParams]]
 deps = ["Adapt", "BibTeX", "DelimitedFiles", "ForwardDiff", "InternedStrings", "KernelDensitySJ", "LaTeXStrings", "LinearAlgebra", "Loess", "MuladdMacro", "Parameters", "Roots", "Setfield", "SpecialFunctions", "Static", "StaticArrays", "Statistics", "StatsBase", "UnPack", "Unidecode", "Unitful"]
-git-tree-sha1 = "f7724666621d7784aa10249da5e9cd4178cf66f4"
+git-tree-sha1 = "7a8392e59cfaa0aa9f94af375f5b58eac73686e0"
+repo-rev = "2423559c029da7893207afa6e300b662f28d58f6"
+repo-url = "https://github.com/QuakeSystem/GeoParams.jl.git"
 uuid = "e018b62d-d9de-4a26-8697-af89c310ae38"
-version = "0.10.3"
+version = "0.10.1"
 
     [deps.GeoParams.extensions]
     GeoParamsMakieExt = "Makie"

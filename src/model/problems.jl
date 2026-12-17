@@ -168,6 +168,90 @@ function _shear_band_material(G, C, ϕ, plastic)
     )
 end
 
+"""
+    herrendorfer_simple_shear(; n = 100, inertia = true, dt = 500, degree = 4)
+
+Herrendörfer viscoelastic simple shear with GeoParams rate-and-state friction.
+The domain is the JustRelax setup: `x ∈ [-75, 75] km`, `y ∈ [-150, 0] km`,
+periodic sides, the bottom held fixed and the top driven at `4e-9 m/s`.
+A uniform `n × n` mesh replaces the refined 500 m grid. The fault is the row
+of cells that contains `y = -75 km`. With `cell_ratio`, the horizontal spacing
+stays `h_fault` (`n` cells). Two cells of that height straddle the fault, and
+each cell farther away is `cell_ratio` times the one before it.
+`Wf` is the law's fault width `D`; the default is the fault cell height.
+Both phases share `η = 5e26 Pa·s`,
+`G = 30 GPa` and `ν = 0.25`.
+The state starts at `Ω = 40` in the host and `Ω = -1` on the fault. Friction
+`b(x)` on the fault follows the JustRelax knots.
+"""
+function herrendorfer_simple_shear(;
+        n::Integer = 100,
+        inertia::Bool = true,
+        dt = 500.0,
+        degree::Integer = 4,
+        Wf = nothing,
+        cell_ratio = nothing,
+        h_fault = 1000.0,
+    )
+    x0, x1 = -75.0e3, 75.0e3
+    y0, y1 = -150.0e3, 0.0
+    y_fault = -75.0e3
+    if cell_ratio === nothing
+        dy = (y1 - y0) / n
+        # The fault plane sits on a grid line when n is even. Take the cells on
+        # both sides. The constitutive width defaults to one cell.
+        face = round(Int, (y_fault - y0) / dy)
+        y_lo = y0 + (face - 1) * dy
+        y_hi = y0 + (face + 1) * dy
+        model = cartesian_box((x0, x1, y0, y1), (n, n); isperiodic = (true, false))
+        width = Wf === nothing ? dy : float(Wf)
+    else
+        h = float(h_fault)
+        y_vertices = fault_graded_vertices(y0, y1, y_fault, h; ratio = float(cell_ratio))
+        nx = Int(n)
+        ny = length(y_vertices) - 1
+        model = cartesian_box_y(
+            (x0, x1, y0, y1), (nx, ny), y_vertices; isperiodic = (true, false),
+        )
+        y_lo = y_fault - h
+        y_hi = y_fault + h
+        width = Wf === nothing ? h : float(Wf)
+    end
+    materials = (
+        _herrendorfer_material(0.017, width),
+        _herrendorfer_material(0.001, width),
+    )
+    V_top = 4.0e-9
+    udiri(x) = VectorValue(x[2] > -75.0e3 ? V_top : 0.0, 0.0)
+    phase_at(x) = y_lo <= x[2] <= y_hi ? 2 : 1
+    knots = (-47000.0, -43000.0, 33000.0, 37000.0)
+    values = (0.001, 0.017, 0.017, 0.001)
+    return StokesProblem(
+        model, materials, phase_at, udiri;
+        dt = dt, degree = degree, inertia = inertia,
+        state_init = (40.0, -1.0),
+        b_profiles = (nothing, (knots, values)),
+        P_confining = 5.0e6,
+        viscosity_cutoff = (1.0e6, 5.0e26),
+    )
+end
+
+function _herrendorfer_material(b, Wf)
+    G = 3.0e10
+    ν = 0.25
+    return SetMaterialParams(;
+        Phase = 1,
+        Density = ConstantDensity(; ρ = 2.7e3),
+        Gravity = ConstantGravity(; g = 0.0),
+        CompositeRheology = CompositeRheology((
+            LinearViscous(; η = 5.0e26),
+            GeoParams.RateStateFriction(0.0, 0.2, 4.0e-9, 0.011, b, 0.01, 0.0, Wf),
+            ConstantElasticity(; G = G, ν = ν),
+        )),
+        Elasticity = ConstantElasticity(; G = G, ν = ν),
+    )
+end
+
 function _inclusion_material(phase, ρ, G)
     viscous = LinearViscous(; η = 1.0)
     rheology = isinf(G) ? (viscous,) : (viscous, ConstantElasticity(; G = G))

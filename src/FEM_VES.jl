@@ -33,6 +33,7 @@ include("mesh/prism.jl")
 include("fe/spaces.jl")
 include("physics/maxwell.jl")
 include("physics/plasticity.jl")
+include("physics/ratestate.jl")
 include("physics/stokes.jl")
 include("solver/solve.jl")
 include("solver/couple.jl")
@@ -42,6 +43,7 @@ include("solver/couple_prism.jl")
 include("model/problems.jl")
 
 export cartesian_box,
+    fault_graded_vertices,
     taylor_hood_spaces,
     PhaseProperties,
     StokesProblem,
@@ -69,6 +71,9 @@ export cartesian_box,
     tag_free_surface!,
     rotated_inclusion,
     shear_band,
+    herrendorfer_simple_shear,
+    adapt_rate_state_dt!,
+    rate_state_creep_viscosity,
     stress_invariant,
     drucker_prager_return,
     solve_rotated_coupling,
