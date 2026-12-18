@@ -19,8 +19,8 @@ GeoParams = {url = "https://github.com/QuakeSystem/GeoParams.jl.git", rev = "242
 [compat]
 GeoParams = "0.10"
 Gridap = "0.20"
-PETSc = "0.4"
-julia = "1.10"
+PETSc = "0.6"
+julia = "1.12"
 
 [extras]
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"

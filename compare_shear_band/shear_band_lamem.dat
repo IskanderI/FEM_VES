@@ -1,0 +1,102 @@
+# Same pure-shear inclusion as JustRelax test/test_shearband2D_DYREL.jl.
+# LaMEM is 3D, so the plane is x–z and y is a thin invariant direction.
+# The inclusion is an ellipsoid with a long y-axis, which cuts as a circle of
+# radius 0.1 in the x–z plane.
+# units = none stores angles in radians. fr = 30° = π/6.
+# Cohesion is C = 1.6/cos(30°), so the yield at zero pressure is C cos ϕ = 1.6.
+# eta_vp matches GeoParams: the overstress is 2 η_vp DII_pl.
+# Elasticity forces a fixed step, and CFLMAX cannot exceed 1, so a 32-cell
+# mesh cannot hold dt = 0.25. The run stops at the same time t = 2.5.
+
+units = none
+
+time_end = 2.5
+dt       = 0.25
+dt_min   = 1.0e-6
+dt_max   = 0.25
+inc_dt   = 0.0
+CFL      = 0.5
+CFLMAX   = 0.95
+nstep_max = 400
+nstep_out = 1
+nstep_rdb = 0
+
+nel_x = 32
+nel_y = 2
+nel_z = 32
+
+coord_x = 0.0 1.0
+coord_y = 0.0 1.0
+coord_z = 0.0 1.0
+
+exx_num_periods = 1
+exx_strain_rates = 1.0
+
+gravity       = 0.0 0.0 0.0
+FSSA          = 0.0
+init_guess    = 0
+p_lim_plast   = 0
+p_litho_plast = 0
+p_litho_visc  = 0
+init_lith_pres = 0
+act_temp_diff = 0
+act_therm_exp = 0
+eta_min       = 1.0e-12
+eta_max       = 1.0e6
+min_cohes     = 0.0
+min_fric      = 0.0
+tau_ult       = 0.0
+
+msetup    = geom
+nmark_x   = 4
+nmark_y   = 2
+nmark_z   = 4
+rand_noise = 0
+bg_phase  = 0
+advect    = none
+mark_ctrl = none
+
+<EllipsoidStart>
+	phase  = 1
+	center = 0.5 0.5 0.5
+	axes   = 0.1 10.0 0.1
+<EllipsoidEnd>
+
+out_file_name      = shear_band
+out_pvd            = 1
+out_phase          = 1
+out_density        = 0
+out_visc_total     = 0
+out_visc_creep     = 0
+out_velocity       = 0
+out_pressure       = 0
+out_j2_dev_stress  = 1
+out_avd            = 0
+
+<MaterialStart>
+	ID     = 0
+	rho    = 0.0
+	eta    = 1.0
+	G      = 1.0
+	Kb     = 5.0
+	ch     = 1.8475208614068022
+	fr     = 0.5235987755982988
+	eta_vp = 0.01
+<MaterialEnd>
+
+<MaterialStart>
+	ID     = 1
+	rho    = 0.0
+	eta    = 1.0
+	G      = 0.5
+	Kb     = 5.0
+	ch     = 1.8475208614068022
+	fr     = 0.5235987755982988
+	eta_vp = 0.01
+<MaterialEnd>
+
+<SolverOptionsStart>
+	set_linear_problem = 0
+	monitor_solvers    = 0
+	stokes_solver      = block_direct
+<SolverOptionsEnd>

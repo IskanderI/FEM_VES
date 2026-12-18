@@ -4,11 +4,11 @@
 Incompressible Maxwell viscoelasticity on a Taylor–Hood finite-element space.
 A regularised Drucker–Prager phase adds a return map on top of that Maxwell step.
 A geodynamic model (GeoParams materials, a mesh, boundary velocity) builds a
-Stokes residual and a Jacobian; `solve_stokes!` hands that linear system to a
-solver. The saddle is solved by inverting the velocity block and preconditioning
-the pressure Schur complement with the viscosity-weighted mass matrix
-∫ p q / η dΩ, which is the Stokes method used by pTatin and LaMEM.
-`backend = :petsc` performs those block solves with PETSc.
+Stokes residual and a Jacobian. `solve_stokes!` assembles that operator with
+PETSc's distributed COO format and solves it with one `KSP`: a Schur fieldsplit
+whose pressure preconditioner is the viscosity-weighted mass matrix
+∫ p q / η dΩ. The velocity block and that mass matrix are factored directly.
+Plasticity and rate-and-state use PETSc's Picard iteration (`SNESSetPicard`) around the same `KSP`.
 
 Stress from the previous time step is stored at Gauss points. The mesh enters
 only as a Gridap `DiscreteModel`, so a later body-fitted mesh can replace the

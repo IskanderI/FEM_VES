@@ -165,6 +165,7 @@ function rebind_dirichlet!(problem::StokesProblem, udiri)
     )
     problem.trial = trial
     problem.test = test
+    drop_stokes_cache!(problem)
     return problem
 end
 

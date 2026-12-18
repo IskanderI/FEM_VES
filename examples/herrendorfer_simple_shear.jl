@@ -1,6 +1,6 @@
 # Herrendörfer viscoelastic simple shear, GeoParams rate-and-state.
 #
-#   julia --project=. examples/herrendorfer_simple_shear.jl
+#   mpiexecjl --project=. -n 2 julia --project=. --startup-file=no examples/herrendorfer_simple_shear.jl
 #
 # Default launch: 300×300 cells (500 m), fault width 1000 m, integrated to 3e9 s.
 # The fault phase is the single cell above y = -75 km.
@@ -13,7 +13,11 @@ using FEM_VES
 using GeoParams
 using Gridap
 using Gridap.Geometry: get_node_coordinates
+using MPI
 using Printf
+
+# File output is replicated. One rank writes it.
+_root() = MPI.Comm_rank(MPI.COMM_WORLD) == 0
 
 const PROBE = (-50.0e3, -75.0e3)
 const OUTPUT = joinpath(dirname(@__DIR__), "..", "compare_herrendorfer_300")
@@ -80,6 +84,7 @@ function dg0(model, values)
 end
 
 function write_frame(problem, path)
+    _root() || return ""
     τxy, omega, slip, phase = cell_means(problem)
     velocity = if problem.uh === nothing
         CellField(problem.Ω) do x
@@ -110,6 +115,7 @@ function write_frame(problem, path)
 end
 
 function write_pvd(path, frames)
+    _root() || return path
     open(path, "w") do io
         println(io, """<?xml version="1.0"?>""")
         println(io, """<VTKFile type="Collection" version="0.1" byte_order="LittleEndian">""")
@@ -124,6 +130,7 @@ function write_pvd(path, frames)
 end
 
 function open_probe_csv(path, x, y)
+    _root() || return nothing
     io = open(path, "w")
     println(
         io,
@@ -135,6 +142,7 @@ function open_probe_csv(path, x, y)
 end
 
 function write_probe!(io, problem, sample, t, dt, step_s)
+    io === nothing && return nothing
     velocity = problem.uh === nothing ?
         VectorValue(0.0, 0.0) :
         sample_velocity(problem, (sample.point[1], sample.point[2]))
@@ -170,11 +178,14 @@ function run_herrendorfer(;
         degree::Integer = 2,
         vtk_every::Integer = 20,
         dt_max = 1.0e8,
+        nsteps::Union{Nothing, Integer} = nothing,
         cell_ratio = nothing,
         h_fault = 1000.0,
         directory = OUTPUT,
     )
-    mkpath(directory)
+    MPI.Init()
+    _root() && mkpath(directory)
+    MPI.Barrier(MPI.COMM_WORLD)
     mesh_s = @elapsed problem = herrendorfer_simple_shear(;
         n = n, inertia = true, dt = dt, degree = degree, Wf = Wf,
         cell_ratio = cell_ratio, h_fault = h_fault,
@@ -182,9 +193,9 @@ function run_herrendorfer(;
     width = float(rate_state_element(problem.composites[2]).D.val)
     y_edges = _vertical_edges(problem.model)
     dy = diff(y_edges)
-    @printf(
-        "mesh %.3f s   nx=%d  ny=%d  Δy=%.6g…%.6g m  Wf=%.6g m  dt=%.6g s  dt_max=%.6g s  t_max=%.6g s\n",
-        mesh_s, n, length(dy), minimum(dy), maximum(dy), width, problem.dt, dt_max, t_max,
+    _root() && @printf(
+        "mesh %.3f s   ranks=%d  nx=%d  ny=%d  Δy=%.6g…%.6g m  Wf=%.6g m  dt=%.6g s  dt_max=%.6g s  t_max=%.6g s\n",
+        mesh_s, MPI.Comm_size(MPI.COMM_WORLD), n, length(dy), minimum(dy), maximum(dy), width, problem.dt, dt_max, t_max,
     )
     frames = Tuple{Float64, String}[]
     pvd = joinpath(directory, "herrendorfer.pvd")
@@ -200,8 +211,8 @@ function run_herrendorfer(;
         frame = write_frame(problem, joinpath(directory, "frame_000000"))
         push!(frames, (t, frame))
         write_pvd(pvd, frames)
-        println("VTK t=0 → $pvd")
-        while t < t_max
+        _root() && println("VTK t=0 → $pvd")
+        while t < t_max && (nsteps === nothing || step < nsteps)
             dt_used = problem.dt
             step_s = @elapsed solve_stokes!(problem; rtol = 1.0e-2)
             t += dt_used
@@ -219,12 +230,14 @@ function run_herrendorfer(;
                 push!(frames, (t, frame))
                 write_pvd(pvd, frames)
             end
-            @printf(
-                "step %d  solve %.3f s  t=%.6g  dt=%.6g  dt_next=%.6g  dt_rsf=%.6g  τxy=%.6g  Ω=%.6g  Vp=%.6g  Vp_max=%.6g\n",
-                step, step_s, t, dt_used, problem.dt, problem.dt_rsf,
-                sample.τ[1, 2], sample.Ω, sample.Vp, problem.Vp_max,
-            )
-            flush(stdout)
+            if _root()
+                @printf(
+                    "step %d  solve %.3f s  t=%.6g  dt=%.6g  dt_next=%.6g  dt_rsf=%.6g  τxy=%.6g  Ω=%.6g  Vp=%.6g  Vp_max=%.6g\n",
+                    step, step_s, t, dt_used, problem.dt, problem.dt_rsf,
+                    sample.τ[1, 2], sample.Ω, sample.Vp, problem.Vp_max,
+                )
+                flush(stdout)
+            end
         end
         frame = write_frame(
             problem, joinpath(directory, @sprintf("frame_%06d", step)),
@@ -232,9 +245,9 @@ function run_herrendorfer(;
         push!(frames, (t, frame))
         write_pvd(pvd, frames)
     finally
-        close(csv)
+        csv === nothing || close(csv)
     end
-    @printf("finished step %d  t=%.6g s  → %s\n", step, t, directory)
+    _root() && @printf("finished step %d  t=%.6g s  → %s\n", step, t, directory)
     return problem
 end
 

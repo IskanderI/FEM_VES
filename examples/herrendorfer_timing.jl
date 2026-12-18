@@ -5,8 +5,8 @@
 #
 # 150 is the number of cells on each side, not a length in metres.
 # The domain is 150 km × 150 km, so each cell is 1000 m. Wf = 1000 m.
-# Both backends invert the velocity block and precondition pressure with the
-# viscosity-weighted mass matrix. PETSc writes -log_view.
+# The solve is the PETSc Schur KSP. The argument only picks the output directory;
+# `petsc` also writes -log_view.
 
 include("herrendorfer_simple_shear.jl")
 
@@ -85,7 +85,6 @@ function run_timing(backend::Symbol)
                     step_timer = StokesTimer()
                     step_s = @elapsed solve_stokes!(
                         problem;
-                        backend = backend,
                         timer = step_timer,
                         rtol = 1.0e-2,
                         petsc_log_view = backend === :petsc,

@@ -28,4 +28,11 @@ using Gridap.Geometry: get_node_coordinates
     @test length(xs) - 1 == 150
     @test xs[2] - xs[1] ≈ 1000.0
     @test float(rate_state_element(problem.composites[2]).D.val) ≈ 1000.0
+
+    small = herrendorfer_simple_shear(;
+        n = 4, degree = 2, Wf = 1000.0, cell_ratio = 2.0, h_fault = 1000.0,
+        inertia = true, dt = 500.0,
+    )
+    solve_stokes!(small)
+    @test mean_stress(small, 1, 2) ≈ 0.4 rtol = 1.0e-3
 end

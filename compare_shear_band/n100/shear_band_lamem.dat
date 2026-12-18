@@ -1,0 +1,160 @@
+# Same pure-shear inclusion, fixed Eulerian box, t = 2.5.
+# exx_strain_rates is omitted on purpose: that option moves the nodes
+# (BCStretchGrid) and turned the previous run into a ribbon.
+# Free slip, with the normal velocity of pure shear set by velocity boxes:
+# right wall vx = 1, top wall vz = -1, left and bottom stay at 0.
+# y is one cell thick so the x–z cells are square. The inclusion is a cylinder along y.
+# CFLMAX is above 1 so the elastic step can stay at dt = 0.25, matching the other codes.
+# Advection is off, so that Courant number does not move markers.
+
+units = none
+
+time_end = 2.5
+dt       = 0.25
+dt_min   = 1.0e-6
+dt_max   = 0.25
+inc_dt   = 0.0
+CFL      = 500.0
+CFLMAX   = 1000.0
+nstep_max = 12
+nstep_out = 1
+nstep_rdb = 0
+
+nel_x = 100
+nel_y = 1
+nel_z = 100
+
+coord_x = 0.0 1.0
+coord_y = 0.0 0.01
+coord_z = 0.0 1.0
+
+noslip = 0 0 0 0 0 0
+
+gravity        = 0.0 0.0 0.0
+FSSA           = 0.0
+init_guess     = 0
+p_lim_plast    = 0
+p_litho_plast  = 0
+p_litho_visc   = 0
+init_lith_pres = 0
+act_temp_diff  = 0
+act_therm_exp  = 0
+eta_min        = 1.0e-12
+eta_max        = 1.0e6
+min_cohes      = 0.0
+min_fric       = 0.0
+tau_ult        = 0.0
+
+msetup     = geom
+nmark_x    = 4
+nmark_y    = 2
+nmark_z    = 4
+rand_noise = 0
+bg_phase   = 0
+advect     = none
+mark_ctrl  = none
+
+<EllipsoidStart>
+	phase  = 1
+	center = 0.5 0.005 0.5
+	axes   = 0.1 10.0 0.1
+<EllipsoidEnd>
+
+<VelBoxStart>
+	cenX   = 1.0
+	cenY   = 0.005
+	cenZ   = 0.5
+	widthX = 0.009
+	widthY = 0.01
+	widthZ = 1.0
+	vx     = 1.0
+	advect = 0
+<VelBoxEnd>
+
+<VelBoxStart>
+	cenX   = 0.5
+	cenY   = 0.005
+	cenZ   = 1.0
+	widthX = 1.0
+	widthY = 0.01
+	widthZ = 0.009
+	vz     = -1.0
+	advect = 0
+<VelBoxEnd>
+
+out_file_name       = shear_band
+out_pvd             = 1
+out_phase           = 1
+out_density         = 1
+out_visc_total      = 1
+out_visc_creep      = 1
+out_velocity        = 1
+out_velocity_old    = 1
+out_pressure        = 1
+out_eff_press       = 1
+out_over_press      = 1
+out_litho_press     = 1
+out_pore_press      = 1
+out_tot_press       = 1
+out_temperature     = 0
+out_conductivity    = 1
+out_dev_stress      = 1
+out_j2_dev_stress   = 1
+out_strain_rate     = 1
+out_j2_strain_rate  = 1
+out_shmax           = 1
+out_stangle         = 1
+out_ehmax           = 1
+out_yield           = 1
+out_rel_dif_rate    = 1
+out_rel_dis_rate    = 1
+out_rel_prl_rate    = 1
+out_rel_pl_rate     = 1
+out_mu_d            = 1
+out_mu_s            = 1
+out_mu_eff          = 1
+out_state_rsf       = 1
+out_Vp_rsf          = 1
+out_a_rsf           = 1
+out_b_rsf           = 1
+out_tot_strain      = 1
+out_plast_strain    = 1
+out_plast_dissip    = 1
+out_tot_displ       = 1
+out_moment_res      = 1
+out_cont_res        = 1
+out_energ_res       = 1
+out_melt_fraction   = 1
+out_fluid_density   = 1
+out_vel_gr_tensor   = 1
+out_avd             = 0
+
+<MaterialStart>
+	ID     = 0
+	rho    = 0.0
+	eta    = 1.0
+	G      = 1.0
+	Kb     = 5.0
+	ch     = 1.8475208614068022
+	fr     = 0.5235987755982988
+	eta_vp = 0.01
+<MaterialEnd>
+
+<MaterialStart>
+	ID     = 1
+	rho    = 0.0
+	eta    = 1.0
+	G      = 0.5
+	Kb     = 5.0
+	ch     = 1.8475208614068022
+	fr     = 0.5235987755982988
+	eta_vp = 0.01
+<MaterialEnd>
+
+<SolverOptionsStart>
+	set_linear_problem   = 0
+	monitor_solvers      = 0
+	stokes_solver        = block_direct
+	nonlinear_tolerances = 1e-5 -1 800
+	picard_to_newton     = 1e-12 5 1.2 20
+<SolverOptionsEnd>

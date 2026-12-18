@@ -1,0 +1,18 @@
+# Julia
+*.jl.cov
+*.jl.*.cov
+*.jl.mem
+/docs/build/
+/docs/site/
+.julia/
+
+# Local / IDE
+.DS_Store
+.vscode/
+.idea/
+
+# Comparison runs: keep scripts and LaMEM inputs, drop everything else
+compare_shear_band/**
+!compare_shear_band/**/
+!compare_shear_band/**/*.jl
+!compare_shear_band/**/*.dat
