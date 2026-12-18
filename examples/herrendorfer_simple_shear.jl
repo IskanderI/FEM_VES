@@ -2,10 +2,12 @@
 #
 #   julia --project=. examples/herrendorfer_simple_shear.jl
 #
-# Default launch: 150×150 cells, fault width 1000 m, integrated to 3e9 s.
+# Default launch: 300×300 cells (500 m), fault width 1000 m, integrated to 3e9 s.
+# The fault phase is the single cell above y = -75 km.
+# The Schur pressure iteration stops at a relative residual of 1e-2.
 # The time step follows the JustRelax driver (LaMEM healing, weakening and
-# slip Courant limits, clamped to [0.1, 1e7] s). A probe CSV is written every
-# step. VTK frames go into a ParaView collection.
+# slip Courant limits, clamped to [0.1, 1e8] s). A probe CSV is written every
+# step. VTK frames are written every 20 steps.
 
 using FEM_VES
 using GeoParams
@@ -14,7 +16,7 @@ using Gridap.Geometry: get_node_coordinates
 using Printf
 
 const PROBE = (-50.0e3, -75.0e3)
-const OUTPUT = joinpath(dirname(@__DIR__), "..", "compare_herrendorfer_150")
+const OUTPUT = joinpath(dirname(@__DIR__), "..", "compare_herrendorfer_300")
 
 "Sorted vertical node coordinates."
 function _vertical_edges(model)
@@ -155,17 +157,19 @@ function write_probe!(io, problem, sample, t, dt, step_s)
 end
 
 """
-    run_herrendorfer(; n = 150, Wf = 1000, t_max = 3e9, vtk_every = 20)
+    run_herrendorfer(; n = 300, Wf = 1000, t_max = 3e9, vtk_every = 20, dt_max = 1e8)
 
-Integrate to `t_max`. `adapt_rate_state_dt!` applies the JustRelax limits.
+Integrate to `t_max`. `adapt_rate_state_dt!` applies the JustRelax limits,
+with the time step clamped to `dt_max`.
 """
 function run_herrendorfer(;
-        n::Integer = 150,
+        n::Integer = 300,
         Wf = 1000.0,
         t_max = 3.0e9,
         dt = 500.0,
         degree::Integer = 2,
         vtk_every::Integer = 20,
+        dt_max = 1.0e8,
         cell_ratio = nothing,
         h_fault = 1000.0,
         directory = OUTPUT,
@@ -179,8 +183,8 @@ function run_herrendorfer(;
     y_edges = _vertical_edges(problem.model)
     dy = diff(y_edges)
     @printf(
-        "mesh %.3f s   nx=%d  ny=%d  Δy=%.6g…%.6g m  Wf=%.6g m  dt=%.6g s  t_max=%.6g s\n",
-        mesh_s, n, length(dy), minimum(dy), maximum(dy), width, problem.dt, t_max,
+        "mesh %.3f s   nx=%d  ny=%d  Δy=%.6g…%.6g m  Wf=%.6g m  dt=%.6g s  dt_max=%.6g s  t_max=%.6g s\n",
+        mesh_s, n, length(dy), minimum(dy), maximum(dy), width, problem.dt, dt_max, t_max,
     )
     frames = Tuple{Float64, String}[]
     pvd = joinpath(directory, "herrendorfer.pvd")
@@ -199,12 +203,15 @@ function run_herrendorfer(;
         println("VTK t=0 → $pvd")
         while t < t_max
             dt_used = problem.dt
-            step_s = @elapsed solve_stokes!(problem; backend = :schur)
+            step_s = @elapsed solve_stokes!(problem; rtol = 1.0e-2)
             t += dt_used
             step += 1
             sample = fault_probe(problem, PROBE[1], PROBE[2])
+            if isfinite(problem.dt_rsf) && problem.dt_rsf > dt_max
+                problem.dt_rsf = float(dt_max)
+            end
             write_probe!(csv, problem, sample, t, dt_used, step_s)
-            adapt_rate_state_dt!(problem)
+            adapt_rate_state_dt!(problem; dt_max = dt_max)
             if step <= 2 || rem(step, vtk_every) == 0
                 frame = write_frame(
                     problem, joinpath(directory, @sprintf("frame_%06d", step)),
@@ -213,8 +220,8 @@ function run_herrendorfer(;
                 write_pvd(pvd, frames)
             end
             @printf(
-                "step %d  solve %.3f s  t=%.6g  dt=%.6g  dt_next=%.6g  τxy=%.6g  Ω=%.6g  Vp=%.6g  Vp_max=%.6g\n",
-                step, step_s, t, dt_used, problem.dt,
+                "step %d  solve %.3f s  t=%.6g  dt=%.6g  dt_next=%.6g  dt_rsf=%.6g  τxy=%.6g  Ω=%.6g  Vp=%.6g  Vp_max=%.6g\n",
+                step, step_s, t, dt_used, problem.dt, problem.dt_rsf,
                 sample.τ[1, 2], sample.Ω, sample.Vp, problem.Vp_max,
             )
             flush(stdout)

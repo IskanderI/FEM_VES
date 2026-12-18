@@ -89,6 +89,7 @@ function adapt_rate_state_dt!(
     )
     if isfinite(problem.dt_rsf) && problem.dt_rsf < switch
         problem.dt = clamp(problem.dt_rsf, dt_min, dt_max)
+        problem.dt_rsf = problem.dt
     end
     return problem.dt
 end

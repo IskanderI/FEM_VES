@@ -174,11 +174,15 @@ end
 Herrendörfer viscoelastic simple shear with GeoParams rate-and-state friction.
 The domain is the JustRelax setup: `x ∈ [-75, 75] km`, `y ∈ [-150, 0] km`,
 periodic sides, the bottom held fixed and the top driven at `4e-9 m/s`.
-A uniform `n × n` mesh replaces the refined 500 m grid. The fault is the row
-of cells that contains `y = -75 km`. With `cell_ratio`, the horizontal spacing
-stays `h_fault` (`n` cells). Two cells of that height straddle the fault, and
-each cell farther away is `cell_ratio` times the one before it.
-`Wf` is the law's fault width `D`; the default is the fault cell height.
+A uniform `n × n` mesh replaces the refined 500 m grid. The fault phase is one
+cell, the cell above `y = -75 km` when that plane lies on a grid line. That is
+the cell JustRelax copies from its single fault vertex. Quadrature points in
+that cell carry the fault law; a mesh edge has no stress unknown of its own.
+With `cell_ratio`, the horizontal spacing stays `h_fault` (`n` cells). The
+graded mesh still places two cells of height `h_fault` around the plane, and
+only the upper one is the fault. Each cell farther away is `cell_ratio` times
+the one before it. `Wf` is the law's fault width `D`; the default is the fault
+cell height.
 Both phases share `η = 5e26 Pa·s`,
 `G = 30 GPa` and `ν = 0.25`.
 The state starts at `Ω = 40` in the host and `Ω = -1` on the fault. Friction
@@ -198,11 +202,7 @@ function herrendorfer_simple_shear(;
     y_fault = -75.0e3
     if cell_ratio === nothing
         dy = (y1 - y0) / n
-        # The fault plane sits on a grid line when n is even. Take the cells on
-        # both sides. The constitutive width defaults to one cell.
-        face = round(Int, (y_fault - y0) / dy)
-        y_lo = y0 + (face - 1) * dy
-        y_hi = y0 + (face + 1) * dy
+        y_lo, y_hi = _fault_cell_interval(y0, y_fault, dy, Int(n))
         model = cartesian_box((x0, x1, y0, y1), (n, n); isperiodic = (true, false))
         width = Wf === nothing ? dy : float(Wf)
     else
@@ -213,7 +213,8 @@ function herrendorfer_simple_shear(;
         model = cartesian_box_y(
             (x0, x1, y0, y1), (nx, ny), y_vertices; isperiodic = (true, false),
         )
-        y_lo = y_fault - h
+        # The vertex at y_fault is the JustRelax fault line. Its cell is above it.
+        y_lo = y_fault
         y_hi = y_fault + h
         width = Wf === nothing ? h : float(Wf)
     end
@@ -223,7 +224,7 @@ function herrendorfer_simple_shear(;
     )
     V_top = 4.0e-9
     udiri(x) = VectorValue(x[2] > -75.0e3 ? V_top : 0.0, 0.0)
-    phase_at(x) = y_lo <= x[2] <= y_hi ? 2 : 1
+    phase_at(x) = y_lo <= x[2] < y_hi ? 2 : 1
     knots = (-47000.0, -43000.0, 33000.0, 37000.0)
     values = (0.001, 0.017, 0.017, 0.001)
     return StokesProblem(
@@ -234,6 +235,15 @@ function herrendorfer_simple_shear(;
         P_confining = 5.0e6,
         viscosity_cutoff = (1.0e6, 5.0e26),
     )
+end
+
+"Vertical interval of the single fault cell. A plane on a grid line owns the cell above it."
+function _fault_cell_interval(y0, y_fault, dy, n)
+    t = (y_fault - y0) / dy
+    face = round(Int, t)
+    below = abs(t - face) <= 1.0e-8 ? face : clamp(floor(Int, t), 0, n - 1)
+    below = clamp(below, 0, n - 1)
+    return y0 + below * dy, y0 + (below + 1) * dy
 end
 
 function _herrendorfer_material(b, Wf)

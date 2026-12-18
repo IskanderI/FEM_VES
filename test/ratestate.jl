@@ -39,10 +39,20 @@ end
 @testset "Herrendörfer simple shear" begin
     n = 8
     dt = 500.0
+    dy = 150.0e3 / n
     problem = herrendorfer_simple_shear(; n = n, inertia = false, dt = dt)
     # Velocity strengthening at the probe, weakening at the centre of the fault.
     # -50 km is inside the b(x) ramp on this coarse mesh. -60 km is still
     # on the flat velocity-strengthening end of the JustRelax profile.
+    # One cell above the fault line, the same cell JustRelax takes from its fault vertex.
+    fault_y = Float64[
+        point[2]
+        for cell in eachindex(problem.coords)
+        for point in problem.coords[cell]
+        if problem.phase_at(point) == 2
+    ]
+    @test minimum(fault_y) > -75.0e3
+    @test maximum(fault_y) < -75.0e3 + dy
     strengthen = _nearest_state(problem, -60.0e3, -75.0e3)
     weaken = _nearest_state(problem, 0.0, -75.0e3)
     @test strengthen.b ≈ 0.001

@@ -7,6 +7,8 @@ authors = ["FEM_VES"]
 GeoParams = "e018b62d-d9de-4a26-8697-af89c310ae38"
 Gridap = "56d4f2e9-7ea1-5844-9cf6-b9c51ca7ce8e"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+MPI = "da04e1cc-30fd-572f-bb4f-1f8673147195"
+PETSc = "ace2c81b-2b5f-4b1e-a30d-d662738edfe0"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 
 [sources]
@@ -17,6 +19,7 @@ GeoParams = {url = "https://github.com/QuakeSystem/GeoParams.jl.git", rev = "242
 [compat]
 GeoParams = "0.10"
 Gridap = "0.20"
+PETSc = "0.4"
 julia = "1.10"
 
 [extras]

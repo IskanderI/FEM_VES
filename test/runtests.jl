@@ -49,7 +49,6 @@ end
     end
     exact = maxwell_shear_stress(steps * dt; εdot = εdot, η = η, G = G)
     @test mean_stress(problem, 1, 2) ≈ exact rtol = 1.0e-2
-    @test_throws ArgumentError solve_stokes!(problem; backend = :petsc)
     @test_throws ArgumentError solve_stokes!(problem; backend = :unknown)
 end
 
@@ -95,3 +94,4 @@ include("inertia.jl")
 include("plasticity.jl")
 include("ratestate.jl")
 include("graded_mesh.jl")
+include("petsc.jl")

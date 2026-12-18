@@ -5,8 +5,10 @@ Incompressible Maxwell viscoelasticity on a Taylor–Hood finite-element space.
 A regularised Drucker–Prager phase adds a return map on top of that Maxwell step.
 A geodynamic model (GeoParams materials, a mesh, boundary velocity) builds a
 Stokes residual and a Jacobian; `solve_stokes!` hands that linear system to a
-solver. The default solver is a Julia sparse LU. `backend = :petsc` is the
-seam for a later PETSc build and is not loaded here.
+solver. The saddle is solved by inverting the velocity block and preconditioning
+the pressure Schur complement with the viscosity-weighted mass matrix
+∫ p q / η dΩ, which is the Stokes method used by pTatin and LaMEM.
+`backend = :petsc` performs those block solves with PETSc.
 
 Stress from the previous time step is stored at Gauss points. The mesh enters
 only as a Gridap `DiscreteModel`, so a later body-fitted mesh can replace the
@@ -35,6 +37,7 @@ include("physics/maxwell.jl")
 include("physics/plasticity.jl")
 include("physics/ratestate.jl")
 include("physics/stokes.jl")
+include("solver/petsc.jl")
 include("solver/solve.jl")
 include("solver/couple.jl")
 include("solver/couple3d.jl")
@@ -47,6 +50,7 @@ export cartesian_box,
     taylor_hood_spaces,
     PhaseProperties,
     StokesProblem,
+    StokesTimer,
     solve_stokes!,
     rebind_dirichlet!,
     mean_stress,
