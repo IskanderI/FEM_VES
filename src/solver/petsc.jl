@@ -296,6 +296,7 @@ function _pattern_key(problem, stokes, mass)
         objectid(problem.trial),
         problem.neumann_tag,
         problem.dirichlet_tags,
+        problem.dirichlet_masks,
         _domain_lengths(matvec),
         _domain_lengths(matonly),
         _domain_lengths(veconly),
@@ -485,7 +486,10 @@ function _wire_snes!(cache, problem)
         change = _velocity_change(velocity, previous[])
         previous[] = velocity
         change < 1.0e-4 && return lib.SNES_CONVERGED_SNORM_RELATIVE
-        it >= 40 && return lib.SNES_DIVERGED_MAX_IT
+        # Free-slip plasticity localises more than no-slip and needs more
+        # lagged-viscosity iterations once the band yields. The velocity-change
+        # test still stops as soon as the step has settled.
+        it >= 200 && return lib.SNES_DIVERGED_MAX_IT
         return lib.SNES_CONVERGED_ITERATING
     end
     # PETSc 3.25 has no SNES type named picard. SNESSetPicard is the Picard
@@ -564,7 +568,7 @@ function _build_cache(problem, key, rtol)
             options_at = :first_solve,
             _schur_options(solver, rtol)...,
             snes_linesearch_type = "basic",
-            snes_max_it = 40,
+            snes_max_it = 200,
             snes_rtol = 1.0e-8,
             snes_stol = 1.0e-4,
             snes_atol = 1.0e-50,
@@ -725,7 +729,7 @@ function _solve_nonlinear!(problem; rtol)
         _prepare!(problem, rtol)
     end
     PETSc.set_tolerances!(cache.ksp; rtol = float(rtol))
-    PETSc.set_tolerances!(cache.snes; rtol = 1.0e-8, stol = 1.0e-4, atol = 1.0e-50, max_it = 40)
+    PETSc.set_tolerances!(cache.snes; rtol = 1.0e-8, stol = 1.0e-4, atol = 1.0e-50, max_it = 200)
     _guess!(cache.x, problem)
     _timed(:linear_solve) do
         PETSc.solve!(cache.x, cache.snes)

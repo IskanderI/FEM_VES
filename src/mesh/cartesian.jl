@@ -101,3 +101,65 @@ function cartesian_box(
     )
     return CartesianDiscreteModel(Tuple(float.(limits)), Tuple(Int.(n)); isperiodic = isperiodic)
 end
+
+"""
+    tag_box_free_slip!(model)
+
+Retag the boundary of an axis-aligned box for free slip. A face that lies on a
+wall normal to axis `i` gets that velocity component as Dirichlet. An edge or a
+corner that lies on two walls gets both normal components. The tangential
+components stay free, and their zero shear traction is the natural boundary
+condition. Returns the new tag names and the matching Gridap `dirichlet_masks`.
+Call this once; the original `"boundary"` tag no longer owns those faces.
+"""
+function tag_box_free_slip!(model)
+    D = num_cell_dims(model)
+    topo = get_grid_topology(model)
+    labels = get_face_labeling(model)
+    coords = collect(Gridap.Geometry.get_node_coordinates(model))
+    lows = ntuple(i -> minimum(point -> point[i], coords), D)
+    highs = ntuple(i -> maximum(point -> point[i], coords), D)
+    span = maximum(highs[i] - lows[i] for i in 1:D)
+    tol = 1.0e-8 * max(span, 1.0)
+    boundary_tag = get_tag_from_name(labels, "boundary")
+    boundary_entities = labels.tag_to_entities[boundary_tag]
+    mask_entity = Dict{NTuple{D, Bool}, Int32}()
+    next_entity = Int32(maximum(maximum, labels.d_to_dface_to_entity) + 1)
+    tagged = 0
+    for d in 0:(D - 1)
+        face_vertices = Gridap.Geometry.get_faces(topo, d, 0)
+        face_entity = labels.d_to_dface_to_entity[d + 1]
+        for face in 1:Gridap.Geometry.num_faces(topo, d)
+            face_entity[face] in boundary_entities || continue
+            mask = _box_normal_mask(coords, face_vertices[face], lows, highs, tol)
+            any(mask) || throw(
+                ArgumentError("boundary face $face of dimension $d is not on an axis-aligned wall"),
+            )
+            if !haskey(mask_entity, mask)
+                mask_entity[mask] = next_entity
+                next_entity += Int32(1)
+            end
+            face_entity[face] = mask_entity[mask]
+            tagged += 1
+        end
+    end
+    tagged > 0 || throw(ArgumentError("the mesh has no boundary face to mark as free slip"))
+    masks = sort!(collect(keys(mask_entity)); by = mask -> Tuple(Int.(mask)))
+    tags = String[]
+    for mask in masks
+        name = "free_slip_" * join(Int.(mask))
+        add_tag!(labels, name, Int32[mask_entity[mask]])
+        push!(tags, name)
+    end
+    return tags, masks
+end
+
+"Normal-velocity mask of a box face: axis `i` is constrained when the face lies on either wall normal to `i`."
+function _box_normal_mask(coords, vertices, lows, highs, tol)
+    D = length(lows)
+    return ntuple(D) do i
+        on_low = all(vertex -> abs(coords[vertex][i] - lows[i]) <= tol, vertices)
+        on_high = all(vertex -> abs(coords[vertex][i] - highs[i]) <= tol, vertices)
+        return on_low || on_high
+    end
+end

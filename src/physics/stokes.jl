@@ -7,7 +7,9 @@ end
 One incompressible Maxwell step on a fixed mesh.
 
 `phase_at(x)` returns the 1-based index into `materials`. `udiri(x)` is the
-Dirichlet velocity on `dirichlet_tags`. `dt` is the Maxwell time step. With
+Dirichlet velocity on `dirichlet_tags`. `dirichlet_masks` selects the
+constrained components of each tag; `nothing` constrains every component.
+`dt` is the Maxwell time step. With
 `inertia = true` the momentum balance also carries the backward-Euler term
 `ρ (v - v_old) / dt`, using the velocity from the previous step. `v_old` starts
 at rest; `set_initial_velocity!` replaces it before the first step.
@@ -29,6 +31,7 @@ mutable struct StokesProblem{D, F}
     uh
     ph
     dirichlet_tags
+    dirichlet_masks
     zero_pressure_mean::Bool
     neumann_tag
     traction::BoundaryTraction
@@ -58,6 +61,7 @@ function StokesProblem(
         dt,
         degree::Integer = 4,
         dirichlet_tags = "boundary",
+        dirichlet_masks = nothing,
         zero_pressure_mean::Bool = true,
         neumann_tag = nothing,
         inertia::Bool = false,
@@ -68,7 +72,10 @@ function StokesProblem(
     )
     D = num_cell_dims(model)
     trial, test = taylor_hood_spaces(
-        model, udiri; dirichlet_tags = dirichlet_tags, zero_pressure_mean = zero_pressure_mean,
+        model, udiri;
+        dirichlet_tags = dirichlet_tags,
+        dirichlet_masks = dirichlet_masks,
+        zero_pressure_mean = zero_pressure_mean,
     )
     Ω = Triangulation(model)
     dΩ = Measure(Ω, degree)
@@ -89,7 +96,7 @@ function StokesProblem(
         phases,
         phase_at, float(dt), points, coords, τ, τ_rhs, τ_rhs_field,
         nothing, nothing,
-        dirichlet_tags, zero_pressure_mean, neumann_tag,
+        dirichlet_tags, dirichlet_masks, zero_pressure_mean, neumann_tag,
         BoundaryTraction(_ -> VectorValue(ntuple(_ -> 0.0, D)...)),
         Int(degree), inertia, nothing, plastic, η_q, η_field,
         rsf, composites, Ω_q, b_q, Vp_q, float(P_confining),
@@ -161,6 +168,7 @@ function rebind_dirichlet!(problem::StokesProblem, udiri)
     trial, test = taylor_hood_spaces(
         problem.model, udiri;
         dirichlet_tags = problem.dirichlet_tags,
+        dirichlet_masks = problem.dirichlet_masks,
         zero_pressure_mean = problem.zero_pressure_mean,
     )
     problem.trial = trial

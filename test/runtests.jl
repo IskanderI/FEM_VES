@@ -1,6 +1,7 @@
 using Test
 using FEM_VES
 using GeoParams
+using Gridap: VectorValue, num_free_dofs
 
 @testset "phase properties" begin
     viscous = SetMaterialParams(;
@@ -49,6 +50,88 @@ end
     end
     exact = maxwell_shear_stress(steps * dt; εdot = εdot, η = η, G = G)
     @test mean_stress(problem, 1, 2) ≈ exact rtol = 1.0e-2
+end
+
+@testset "free-slip pure shear" begin
+    dt = 0.25
+    η = 1.0
+    G = 1.0
+    material = SetMaterialParams(;
+        Phase = 1,
+        Density = ConstantDensity(; ρ = 0.0),
+        Gravity = ConstantGravity(; g = 0.0),
+        CompositeRheology = CompositeRheology(
+            (
+                LinearViscous(; η = η),
+                ConstantElasticity(; G = G),
+            )
+        ),
+    )
+    model = cartesian_box((0.0, 1.0, 0.0, 1.0), (4, 4))
+    tags, masks = tag_box_free_slip!(model)
+    @test (true, false) in masks
+    @test (false, true) in masks
+    @test (true, true) in masks
+    udiri(x) = VectorValue(x[1], -x[2])
+    problem = StokesProblem(
+        model, (material,), _ -> 1, udiri;
+        dt = dt, dirichlet_tags = tags, dirichlet_masks = masks,
+    )
+    noslip = StokesProblem(
+        cartesian_box((0.0, 1.0, 0.0, 1.0), (4, 4)), (material,), _ -> 1, udiri; dt = dt,
+    )
+    @test num_free_dofs(problem.trial[1]) > num_free_dofs(noslip.trial[1])
+    solve_stokes!(problem)
+    η_ve = effective_viscosity(η, G, dt)
+    # Pure shear satisfies free slip: the tangential traction is zero, and the
+    # linear field u = (x, −y) is the solution on the free-slip box as well.
+    @test sample_velocity(problem, (0.0, 0.37))[1] ≈ 0.0 atol = 1.0e-10
+    @test sample_velocity(problem, (1.0, 0.37))[1] ≈ 1.0 atol = 1.0e-10
+    @test sample_velocity(problem, (0.41, 0.0))[2] ≈ 0.0 atol = 1.0e-10
+    @test sample_velocity(problem, (0.41, 1.0))[2] ≈ -1.0 atol = 1.0e-10
+    @test sample_velocity(problem, (0.37, 0.62))[1] ≈ 0.37 atol = 1.0e-8
+    @test sample_velocity(problem, (0.37, 0.62))[2] ≈ -0.62 atol = 1.0e-8
+    @test mean_stress(problem, 1, 1) ≈ 2 * η_ve rtol = 1.0e-8
+    @test mean_stress(problem, 2, 2) ≈ -2 * η_ve rtol = 1.0e-8
+    @test abs(mean_stress(problem, 1, 2)) < 1.0e-8
+end
+
+@testset "free-slip inclusion" begin
+    materials = (
+        SetMaterialParams(;
+            Phase = 1,
+            Density = ConstantDensity(; ρ = 1.0),
+            Gravity = ConstantGravity(; g = 1.0),
+            CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0),)),
+        ),
+        SetMaterialParams(;
+            Phase = 2,
+            Density = ConstantDensity(; ρ = 2.0),
+            Gravity = ConstantGravity(; g = 1.0),
+            CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0),)),
+        ),
+    )
+    phase_at(x) = (x[1] - 0.5)^2 + (x[2] - 0.5)^2 <= 0.15^2 ? 2 : 1
+    udiri(x) = VectorValue(0.0, 0.0)
+    model = cartesian_box((0.0, 1.0, 0.0, 1.0), (8, 8))
+    tags, masks = tag_box_free_slip!(model)
+    slip = StokesProblem(
+        model, materials, phase_at, udiri;
+        dt = 0.25, degree = 6, dirichlet_tags = tags, dirichlet_masks = masks,
+    )
+    held = StokesProblem(
+        cartesian_box((0.0, 1.0, 0.0, 1.0), (8, 8)), materials, phase_at, udiri;
+        dt = 0.25, degree = 6,
+    )
+    solve_stokes!(slip)
+    solve_stokes!(held)
+    # Impermeable walls: the normal velocity stays zero. The tangential
+    # velocity is free, so a sinking inclusion can slide along the wall.
+    wall = sample_velocity(slip, (0.0, 0.5))
+    @test abs(wall[1]) < 1.0e-10
+    @test abs(wall[2]) > 1.0e-4
+    @test abs(sample_velocity(held, (0.0, 0.5))[2]) < 1.0e-10
+    @test sample_velocity(slip, (0.5, 0.5))[2] < 0
 end
 
 @testset "sinking inclusion" begin

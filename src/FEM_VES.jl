@@ -47,6 +47,7 @@ include("model/problems.jl")
 
 export cartesian_box,
     fault_graded_vertices,
+    tag_box_free_slip!,
     taylor_hood_spaces,
     PhaseProperties,
     StokesProblem,

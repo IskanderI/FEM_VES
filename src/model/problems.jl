@@ -116,17 +116,24 @@ function rotated_surface_inclusion(;
 end
 
 """
-    shear_band(; n = 16, dimension = 2, plastic = true)
+    shear_band(; n = 16, dimension = 2, plastic = true, free_slip = true)
 
 Pure shear of a unit box around a soft inclusion of radius 0.1. This is the
 JustRelax shear-band test, which is the Kaus / Lemiale / pTatin benchmark.
 Both phases use one regularised Drucker–Prager law: friction 30°, dilation 0,
 cohesion `1.6 / cos(30°)`, so the yield stress at zero pressure is 1.6, and
 `η_vp = 0.01`. The shear modulus is 1 outside the inclusion and 0.5 inside.
-`dt = 0.25`. The boundary velocity is the pure shear `(x, −y)` in 2D and
-`(x, 0, −z)` in 3D. `plastic = false` drops the yield law and leaves Maxwell.
+`dt = 0.25`. The walls are free slip: the normal velocity is the pure shear
+`(x, −y)` in 2D and `(x, 0, −z)` in 3D, and the tangential velocity is free.
+`free_slip = false` pins both velocity components. `plastic = false` drops the
+yield law and leaves Maxwell.
 """
-function shear_band(; n::Integer = 16, dimension::Integer = 2, plastic::Bool = true)
+function shear_band(;
+        n::Integer = 16,
+        dimension::Integer = 2,
+        plastic::Bool = true,
+        free_slip::Bool = true,
+    )
     ϕ = 30.0
     C = 1.6 / cosd(ϕ)
     materials = (
@@ -135,7 +142,12 @@ function shear_band(; n::Integer = 16, dimension::Integer = 2, plastic::Bool = t
     )
     dimension == 2 || dimension == 3 || throw(ArgumentError("shear_band dimension is 2 or 3"))
     model, phase_at, udiri = _shear_setup(Val(dimension), n)
-    return StokesProblem(model, materials, phase_at, udiri; dt = 0.25, degree = 4)
+    free_slip || return StokesProblem(model, materials, phase_at, udiri; dt = 0.25, degree = 4)
+    tags, masks = tag_box_free_slip!(model)
+    return StokesProblem(
+        model, materials, phase_at, udiri;
+        dt = 0.25, degree = 4, dirichlet_tags = tags, dirichlet_masks = masks,
+    )
 end
 
 function _shear_setup(::Val{2}, n)

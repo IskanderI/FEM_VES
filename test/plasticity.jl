@@ -66,8 +66,8 @@ end
     elo, ehi = advance!(elastic, 10)
     println("2D shear band  plastic τII ", plo, " … ", phi, "   elastic ", elo, " … ", ehi)
     # At t = 2.5 the Maxwell stress is about 1.84. The yield cuts it off near 1.6,
-    # with a small viscoplastic overstress. On this mesh the plastic range is
-    # about 1.49–1.65. The JustRelax finite-difference extrema are 1.544 and 1.639.
+    # with a small viscoplastic overstress. Free slip is the JustRelax wall
+    # condition. The JustRelax finite-difference extrema are 1.544 and 1.639.
     @test phi < 1.75
     @test phi > 1.5
     @test phi < ehi
