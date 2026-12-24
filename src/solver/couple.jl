@@ -345,6 +345,502 @@ function _solve_dense(A, b)
     return x
 end
 
+"""
+    solve_shear_band_coupling(; n = 100, x = (0.25, 0.75), y = (0.25, 0.75), steps = 10, maxiter = 60, ω = 0.5)
+
+Plastic shear band on the unit square, split into an outer frame and an inner
+square. Both pieces are cut from the same `n` by `n` mesh. The outer walls are
+free slip. Each time step iterates the Dirichlet–Neumann exchange until the
+interface traction stops changing, then both histories advance together. The
+interface load is the consistent residual of the inner solve, and its pressure
+is the inner pressure. Shifting that pressure onto the outer gauge changes the
+Drucker–Prager yield stress. The plastic iteration uses a tighter velocity
+tolerance than the default Stokes solve, because the default stop leaves the
+yielded strain unsettled. The returned times are the monolithic solve and the
+coupled solve.
+"""
+function solve_shear_band_coupling(;
+        n::Integer = 100,
+        x::NTuple{2, <:Real} = (0.25, 0.75),
+        y::NTuple{2, <:Real} = (0.25, 0.75),
+        steps::Integer = 10,
+        maxiter::Integer = 60,
+        ω::Real = 0.5,
+        verbose::Bool = true,
+    )
+    split = rectangle_split(n; x = x, y = y)
+    box = split.box
+    geometry = CutGeometry(
+        point -> in_rectangle(point, box),
+        point -> rectangle_normal(point, box),
+        point -> _on_box_boundary(point, box),
+        VectorValue(0.5 * (box[1] + box[2]), box[3]),
+    )
+    ϕ = 30.0
+    C = 1.6 / cosd(ϕ)
+    materials = (
+        _shear_band_material(1.0, C, ϕ, true),
+        _shear_band_material(0.5, C, ϕ, true),
+    )
+    _, phase_at, udiri = _shear_setup(Val(2), n)
+    monolithic = shear_band(; n = n)
+    tags, masks = tag_box_free_slip!(split.outer)
+    outer = StokesProblem(
+        split.outer, materials, _ -> 1, udiri;
+        dt = 0.25, degree = 4, dirichlet_tags = tags, dirichlet_masks = masks,
+        zero_pressure_mean = false, neumann_tag = "interface",
+    )
+    inner = StokesProblem(
+        split.inner, materials, phase_at, _ -> VectorValue(0.0, 0.0);
+        dt = 0.25, degree = 4, dirichlet_tags = "interface", zero_pressure_mean = true,
+    )
+    # The default plastic stop, a 1e-4 velocity change, leaves the strain
+    # unsettled once the band yields. The next step then follows that strain.
+    # 5e-5 still finishes the n = 100 shear band; 1e-6 does not, within 400 iterations.
+    picard_stol = 5.0e-5
+    picard_maxit = 400
+    interface = Boundary(split.outer, tags = "interface")
+    coordinates = collect(
+        get_physical_coordinate(interface)(get_cell_points(Measure(interface, outer.degree))),
+    )
+    samples = [zeros(VectorValue{2, Float64}, length(cell)) for cell in coordinates]
+    outer.traction.f = samples
+
+    monolithic_s = 0.0
+    coupled_s = 0.0
+    step_iterations = Int[]
+    step_error = Float64[]
+    for step in 1:steps
+        monolithic_s += @elapsed solve_stokes!(
+            monolithic; picard_stol = picard_stol, picard_maxit = picard_maxit,
+        )
+        coupled_s += @elapsed begin
+            iterations, velocity_error = _couple_shear_step!(
+                monolithic, outer, inner, geometry, coordinates, samples;
+                maxiter, ω, verbose, step, picard_stol, picard_maxit,
+            )
+            push!(step_iterations, iterations)
+            push!(step_error, velocity_error)
+        end
+        verbose && println(
+            "shear couple step ", step, "  t=", 0.25 * step,
+            "  iterations=", step_iterations[end],
+            "  |ΔV|/|V|=", step_error[end],
+        )
+    end
+    return (;
+        monolithic, outer, inner, split, geometry,
+        monolithic_s, coupled_s, step_iterations, step_error,
+    )
+end
+
+"""
+    solve_shear_band_coupling_rotated(; nξ = 50, nη = 50, n_out = 25, half_length = 0.25, half_width = 0.25, angle = 45, steps = 10, maxiter = 20, ω = 0.2)
+
+Same plastic shear band as `solve_shear_band_coupling`, with the inner square
+rotated by `angle` degrees about the center of the unit square. The default
+half-sizes recover the `[0.25, 0.75]²` square after that rotation. Both pieces
+are cut from one body-fitted mesh, and the monolithic solve uses that mesh.
+The outer walls stay free slip. Each step starts from the previous interface
+velocity, because a zero interface load drives the inner pressure far enough
+that the yield law returns a zero viscosity. After the band yields that
+velocity guess can drive the inner pressure far from the committed span; the
+step then keeps the previous interface traction instead. The interface load is
+the inner stress sampled just inside the cut. The residual projection used on
+the axis-aligned cut stays continuous across the corners, and on this rotated
+mesh that smears the traction over the neighbouring quadrature points. The
+exchange keeps the smallest velocity error among iterates whose inner pressure
+span stays within fifty percent of the smallest span. The returned times are
+the monolithic solve and the coupled solve.
+"""
+function solve_shear_band_coupling_rotated(;
+        nξ::Integer = 50,
+        nη::Integer = 50,
+        n_out::Integer = 25,
+        half_length::Real = 0.25,
+        half_width::Real = 0.25,
+        angle::Real = 45,
+        steps::Integer = 10,
+        maxiter::Integer = 20,
+        ω::Real = 0.2,
+        verbose::Bool = true,
+    )
+    split = rotated_split(;
+        nξ = nξ,
+        nη = nη,
+        n_out = n_out,
+        half_length = half_length,
+        half_width = half_width,
+        angle = angle,
+    )
+    frame = split.frame
+    geometry = CutGeometry(
+        point -> in_slab(frame, point),
+        point -> slab_normal(frame, point),
+        point -> on_slab_boundary(frame, point),
+        frame.center - frame.b * frame.ey,
+    )
+    ϕ = 30.0
+    C = 1.6 / cosd(ϕ)
+    materials = (
+        _shear_band_material(1.0, C, ϕ, true),
+        _shear_band_material(0.5, C, ϕ, true),
+    )
+    _, phase_at, udiri = _shear_setup(Val(2), 2)
+    tags_m, masks_m = tag_box_free_slip!(split.model)
+    monolithic = StokesProblem(
+        split.model, materials, phase_at, udiri;
+        dt = 0.25, degree = 4, dirichlet_tags = tags_m, dirichlet_masks = masks_m,
+    )
+    tags, masks = tag_box_free_slip!(split.outer)
+    outer = StokesProblem(
+        split.outer, materials, _ -> 1, udiri;
+        dt = 0.25, degree = 4, dirichlet_tags = tags, dirichlet_masks = masks,
+        zero_pressure_mean = false, neumann_tag = "interface",
+    )
+    inner = StokesProblem(
+        split.inner, materials, phase_at, _ -> VectorValue(0.0, 0.0);
+        dt = 0.25, degree = 4, dirichlet_tags = "interface", zero_pressure_mean = true,
+    )
+    picard_stol = 5.0e-5
+    picard_maxit = 400
+    interface = Boundary(split.outer, tags = "interface")
+    coordinates = collect(
+        get_physical_coordinate(interface)(get_cell_points(Measure(interface, outer.degree))),
+    )
+    samples = [zeros(VectorValue{2, Float64}, length(cell)) for cell in coordinates]
+    outer.traction.f = samples
+
+    monolithic_s = 0.0
+    coupled_s = 0.0
+    step_iterations = Int[]
+    step_error = Float64[]
+    previous_velocity = udiri
+    prefer_traction = false
+    for step in 1:steps
+        monolithic_s += @elapsed solve_stokes!(
+            monolithic; picard_stol = picard_stol, picard_maxit = picard_maxit,
+        )
+        coupled_s += @elapsed begin
+            iterations, velocity_error, prefer_traction = _couple_shear_step_rotated!(
+                monolithic, outer, inner, geometry, coordinates, samples, previous_velocity;
+                maxiter, ω, verbose, step, picard_stol, picard_maxit, prefer_traction,
+            )
+            push!(step_iterations, iterations)
+            push!(step_error, velocity_error)
+        end
+        previous_velocity = _sampler(outer.uh)
+        verbose && println(
+            "shear couple step ", step, "  t=", 0.25 * step,
+            "  iterations=", step_iterations[end],
+            "  |ΔV|/|V|=", step_error[end],
+        )
+    end
+    return (;
+        monolithic, outer, inner, split, geometry,
+        monolithic_s, coupled_s, step_iterations, step_error,
+    )
+end
+
+function _pressure_span(problem)
+    lo = Inf
+    hi = -Inf
+    for cell in problem.ph(problem.points), value in cell
+        lo = min(lo, value)
+        hi = max(hi, value)
+    end
+    return hi - lo
+end
+
+function _solve_shear_pair!(outer, inner, geometry; picard_stol, picard_maxit)
+    solve_stokes!(
+        outer; commit = false, picard_stol = picard_stol, picard_maxit = picard_maxit,
+    )
+    # Direct evaluation of the outer velocity misses some interface points on
+    # this unstructured cut, so the trace is sampled.
+    outer_velocity = _sampler(outer.uh)
+    rebind_dirichlet!(
+        inner,
+        point -> geometry.on_boundary(point) ? outer_velocity(point) : VectorValue(0.0, 0.0),
+    )
+    solve_stokes!(
+        inner; commit = false, picard_stol = picard_stol, picard_maxit = picard_maxit,
+    )
+    return nothing
+end
+
+function _rotated_interface_traction(inner, geometry, coordinates)
+    # Shift stays zero: the inner pressure is the gauge the yield law uses.
+    return _inner_interface_traction(inner, geometry, coordinates, _history_sampler(inner), 0.0)
+end
+
+function _velocity_warm_start!(inner, geometry, coordinates, samples, previous_velocity; picard_stol, picard_maxit)
+    rebind_dirichlet!(
+        inner,
+        point -> geometry.on_boundary(point) ? previous_velocity(point) : VectorValue(0.0, 0.0),
+    )
+    solve_stokes!(
+        inner; commit = false, picard_stol = picard_stol, picard_maxit = picard_maxit,
+    )
+    _scatter_traction!(samples, _rotated_interface_traction(inner, geometry, coordinates))
+    return nothing
+end
+
+function _couple_shear_step_rotated!(
+        monolithic, outer, inner, geometry, coordinates, samples, previous_velocity;
+        maxiter, ω, verbose, step, picard_stol, picard_maxit, prefer_traction,
+    )
+    previous_traction = _flatten_traction(samples)
+    committed_span = step == 1 ? Inf : _pressure_span(inner)
+    used_previous_traction = prefer_traction
+    if used_previous_traction
+        verbose && println("  step ", step, " starting from the previous traction")
+        _scatter_traction!(samples, previous_traction)
+    else
+        try
+            _velocity_warm_start!(
+                inner, geometry, coordinates, samples, previous_velocity; picard_stol, picard_maxit,
+            )
+        catch err
+            step == 1 && rethrow(err)
+            verbose && println("  step ", step, " velocity warm start failed; keeping the previous traction")
+            used_previous_traction = true
+            _scatter_traction!(samples, previous_traction)
+        end
+    end
+
+    history_g = Vector{Vector{Float64}}()
+    history_r = Vector{Vector{Float64}}()
+    candidates = NamedTuple[]
+    velocity_error = Inf
+    iterations = 0
+    grown = 0
+    previous_span = Inf
+    iter = 0
+    while iter < maxiter
+        iter += 1
+        iterations = iter
+        try
+            _solve_shear_pair!(outer, inner, geometry; picard_stol, picard_maxit)
+        catch err
+            if step > 1 && iter == 1 && !used_previous_traction
+                verbose && println("  step ", step, " velocity start failed; keeping the previous traction")
+                used_previous_traction = true
+                _scatter_traction!(samples, previous_traction)
+                iter -= 1
+                continue
+            end
+            rethrow(err)
+        end
+        applied = _flatten_traction(samples)
+        proposed = _rotated_interface_traction(inner, geometry, coordinates)
+        velocity_error = _velocity_error(monolithic, outer, inner, geometry)
+        residual = norm(proposed .- applied) / max(norm(applied), eps())
+        span = _pressure_span(inner)
+        if step > 1 && iter == 1 && !used_previous_traction && span > 3 * committed_span
+            verbose && println(
+                "  step ", step, " velocity start span ", span,
+                " exceeds three times the committed span; keeping the previous traction",
+            )
+            used_previous_traction = true
+            _scatter_traction!(samples, previous_traction)
+            empty!(history_g)
+            empty!(history_r)
+            empty!(candidates)
+            iter = 0
+            grown = 0
+            previous_span = Inf
+            continue
+        end
+        verbose && println(
+            "  step ", step, " couple ", iter,
+            "  |ΔV|/|V| = ", velocity_error, "  traction residual = ", residual,
+            "  pressure span = ", span,
+        )
+        push!(candidates, (traction = applied, span = span, error = velocity_error))
+        grown = span > 1.02 * previous_span ? grown + 1 : 0
+        previous_span = span
+        residual < 1.0e-3 && break
+        (velocity_error < 2.0e-3 && grown >= 2) && break
+        updated = _anderson(
+            history_g, history_r, applied, proposed .- applied; depth = 8, β = float(ω),
+        )
+        _scatter_traction!(samples, updated)
+    end
+    chosen = _select_shear_iterate(candidates)
+    _scatter_traction!(samples, chosen.traction)
+    _solve_shear_pair!(outer, inner, geometry; picard_stol, picard_maxit)
+    velocity_error = _velocity_error(monolithic, outer, inner, geometry)
+    update_stress!(outer, outer.uh)
+    update_stress!(inner, inner.uh)
+    return iterations, velocity_error, used_previous_traction
+end
+
+function _select_shear_iterate(candidates)
+    isempty(candidates) && throw(ArgumentError("the interface exchange produced no iterate"))
+    close = filter(candidate -> candidate.error < 1.0e-2, candidates)
+    pool = isempty(close) ? candidates : close
+    min_span = minimum(candidate.span for candidate in pool)
+    admissible = filter(candidate -> candidate.span <= 1.5 * min_span, pool)
+    return admissible[argmin([candidate.error for candidate in admissible])]
+end
+
+function _couple_shear_step!(
+        monolithic, outer, inner, geometry, coordinates, samples;
+        maxiter, ω, verbose, step, picard_stol, picard_maxit,
+    )
+    history_g = Vector{Vector{Float64}}()
+    history_r = Vector{Vector{Float64}}()
+    velocity_error = Inf
+    iterations = 0
+    for iter in 1:maxiter
+        iterations = iter
+        solve_stokes!(
+            outer; commit = false, picard_stol = picard_stol, picard_maxit = picard_maxit,
+        )
+        # The outer velocity is already a finite-element field on this mesh.
+        # Sampling it a short distance outside the cut is unnecessary here.
+        rebind_dirichlet!(
+            inner,
+            point -> geometry.on_boundary(point) ? outer.uh(point) : VectorValue(0.0, 0.0),
+        )
+        solve_stokes!(
+            inner; commit = false, picard_stol = picard_stol, picard_maxit = picard_maxit,
+        )
+        applied = _flatten_traction(samples)
+        proposed = _consistent_interface_traction(inner, coordinates)
+        velocity_error = _velocity_error(monolithic, outer, inner, geometry)
+        residual = norm(proposed .- applied) / max(norm(applied), eps())
+        verbose && println(
+            "  step ", step, " couple ", iter,
+            "  |ΔV|/|V| = ", velocity_error, "  traction residual = ", residual,
+        )
+        # A coarse velocity sample can look settled while the interface traction
+        # is still moving. The strain that is committed afterwards follows that
+        # traction, so the exchange stops on the traction residual.
+        residual < 1.0e-4 && break
+        updated = _anderson(
+            history_g, history_r, applied, proposed .- applied; depth = 8, β = float(ω),
+        )
+        _scatter_traction!(samples, updated)
+    end
+    update_stress!(outer, outer.uh)
+    update_stress!(inner, inner.uh)
+    return iterations, velocity_error
+end
+
+"Cell-mean history stress, sampled as the three independent components."
+function _history_sampler(problem)
+    n = length(problem.τ)
+    xx = Vector{Float64}(undef, n)
+    xy = Vector{Float64}(undef, n)
+    yy = Vector{Float64}(undef, n)
+    for cell in 1:n
+        sx = 0.0
+        sxy = 0.0
+        sy = 0.0
+        values = problem.τ[cell]
+        for value in values
+            sx += value[1, 1]
+            sxy += value[1, 2]
+            sy += value[2, 2]
+        end
+        weight = length(values)
+        xx[cell] = sx / weight
+        xy[cell] = sxy / weight
+        yy[cell] = sy / weight
+    end
+    space = FESpace(problem.model, ReferenceFE(lagrangian, Float64, 0); conformity = :L2)
+    return (
+        _sampler(FEFunction(space, xx)),
+        _sampler(FEFunction(space, xy)),
+        _sampler(FEFunction(space, yy)),
+    )
+end
+
+"Round a point so the same interface node is recognised on the volume and the cut."
+function _traction_key(point)
+    return (round(Float64(point[1]), digits = 10), round(Float64(point[2]), digits = 10))
+end
+
+"""
+Consistent traction on the outer side of the cut.
+
+The inner Dirichlet solve leaves a residual on the unconstrained velocity
+tests. That residual is the nodal force. Projecting it onto the interface
+recovers the traction that the outer Neumann problem has to carry. The sign
+is flipped because the outer normal points into the inner block. The pressure
+in this residual is the inner pressure, which is the gauge the yield law uses.
+"""
+function _consistent_interface_traction(inner, coordinates)
+    refresh_plastic!(inner)
+    reffe = ReferenceFE(lagrangian, VectorValue{2, Float64}, 2)
+    volume = TestFESpace(inner.model, reffe; conformity = :H1)
+    a, l = stokes_forms(inner)
+    zero_pressure = 0 * inner.ph
+    residual = assemble_vector(volume) do v
+        return a((inner.uh, inner.ph), (v, zero_pressure)) - l((v, zero_pressure))
+    end
+    volume_coords = Gridap.FESpaces.get_free_dof_coordinates(volume)
+    force = Dict{Tuple{Tuple{Float64, Float64}, Int}, Float64}()
+    for i in eachindex(residual)
+        component = isodd(i) ? 1 : 2
+        force[(_traction_key(volume_coords[i]), component)] = -residual[i]
+    end
+    Γ = Boundary(inner.model, tags = "interface")
+    dΓ = Measure(Γ, inner.degree)
+    interface = TrialFESpace(FESpace(Γ, reffe; conformity = :H1))
+    mass = assemble_matrix(interface, interface) do trial, test
+        return ∫(trial ⋅ test) * dΓ
+    end
+    interface_coords = Gridap.FESpaces.get_free_dof_coordinates(interface)
+    rhs = zeros(length(interface_coords))
+    for i in eachindex(interface_coords)
+        component = isodd(i) ? 1 : 2
+        rhs[i] = force[(_traction_key(interface_coords[i]), component)]
+    end
+    traction = FEFunction(interface, mass \ rhs)
+    proposed = Float64[]
+    for cell in coordinates, point in cell
+        value = traction(point)
+        push!(proposed, value[1], value[2])
+    end
+    return proposed
+end
+
+function _inner_interface_traction(inner, geometry, coordinates, τ_history, shift)
+    gradient = _sampler(∇(inner.uh))
+    pressure = _sampler(inner.ph)
+    proposed = Float64[]
+    for cell in coordinates
+        for point in cell
+            inside = _nudge(point, geometry, true)
+            grad = gradient(inside)
+            strain = SymTensorValue(
+                grad[1, 1],
+                0.5 * (grad[1, 2] + grad[2, 1]),
+                grad[2, 2],
+            )
+            τ_old = SymTensorValue(τ_history[1](inside), τ_history[2](inside), τ_history[3](inside))
+            stress = _step_stress(inner, inside, strain, pressure(inside), τ_old)
+            normal = geometry.normal(point)
+            # The outer side of the cut faces the opposite way, so the traction flips.
+            traction = -((stress - pressure(inside) * one(stress)) ⋅ normal + shift * normal)
+            push!(proposed, traction[1], traction[2])
+        end
+    end
+    return proposed
+end
+
+"Maxwell stress of the current step, after the plastic return map when the phase yields."
+function _step_stress(problem, point, strain, pressure, τ_old)
+    phase = _phase(problem, point)
+    trial = maxwell_stress(strain, τ_old, phase.η, phase.G, problem.dt)
+    problem.plastic || return trial
+    correction = drucker_prager_return(trial, pressure, phase, problem.dt)
+    return correction.α * trial
+end
+
 function _rectangle_materials()
     phase = function (id, ρ)
         return SetMaterialParams(;

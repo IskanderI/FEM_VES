@@ -29,10 +29,14 @@ Inertia stays in the velocity block. Plasticity and rate-and-state use
 PETSc's Picard iteration (`SNESSetPicard`) around the same `KSP`. The
 viscosity is lagged, not differentiated.
 
-The velocity and pressure are stored on `problem`, and the quadrature stress
-is advanced by one Maxwell step. Pass a `StokesTimer` to accumulate assembly
-and solve times. `petsc_log_view` turns on PETSc `-log_view` at the first
-PETSc initialization. `rtol` is the relative residual of the linear solve.
+The velocity and pressure are stored on `problem`. With `commit = true` the
+quadrature stress is advanced by one Maxwell step. `commit = false` leaves that
+history unchanged, so a coupling iteration can resolve the same step. Pass a
+`StokesTimer` to accumulate assembly and solve times. `petsc_log_view` turns on
+PETSc `-log_view` at the first PETSc initialization. `rtol` is the relative
+residual of the linear solve. `picard_stol` is the relative velocity change
+that stops a plastic or rate-and-state iteration, and `picard_maxit` is its
+iteration cap.
 """
 function solve_stokes!(
         problem::StokesProblem;
@@ -40,39 +44,45 @@ function solve_stokes!(
         petsc_log_view::Bool = false,
         petsc_log_file = nothing,
         rtol::Real = 1.0e-12,
+        commit::Bool = true,
+        picard_stol::Real = 1.0e-4,
+        picard_maxit::Integer = 200,
     )
     (petsc_log_view || petsc_log_file !== nothing) && _petsc_request_log!(petsc_log_view, petsc_log_file)
     _ACTIVE_TIMER[] = timer
+    previous_stol = _PICARD_STOL[]
+    previous_maxit = _PICARD_MAXIT[]
+    _PICARD_STOL[] = float(picard_stol)
+    _PICARD_MAXIT[] = Int(picard_maxit)
     try
         if problem.rsf
-            _nonlinear!(problem, rtol) do
-                _store_rate_state!(problem, problem.uh)
-            end
+            _nonlinear!(problem, rtol, commit ? (_ -> _store_rate_state!(problem, problem.uh)) : nothing)
         elseif problem.plastic
-            _nonlinear!(problem, rtol) do
-                update_stress!(problem, problem.uh)
-            end
+            _nonlinear!(problem, rtol, commit ? (_ -> update_stress!(problem, problem.uh)) : nothing)
         else
             _add_time!(timer, :refresh, @elapsed refresh_history!(problem))
             _solve_linear!(problem; rtol)
             timer isa StokesTimer && (timer.linear_solves += 1)
-            _add_time!(timer, :stress, @elapsed update_stress!(problem, problem.uh))
+            commit && _add_time!(timer, :stress, @elapsed update_stress!(problem, problem.uh))
         end
     finally
         _ACTIVE_TIMER[] = nothing
+        _PICARD_STOL[] = previous_stol
+        _PICARD_MAXIT[] = previous_maxit
     end
     problem.inertia && (problem.u_previous = problem.uh)
     return problem.uh, problem.ph
 end
 
-function _nonlinear!(after!, problem, rtol)
+function _nonlinear!(problem, rtol, after!)
     iterations = _solve_nonlinear!(problem; rtol)
     timer = _ACTIVE_TIMER[]
     if timer isa StokesTimer
         timer.picard += iterations
         timer.linear_solves += max(iterations, 1)
     end
-    _add_time!(timer, :stress, @elapsed after!())
+    after! === nothing && return nothing
+    _add_time!(timer, :stress, @elapsed after!(nothing))
     return nothing
 end
 

@@ -9,6 +9,11 @@ using PETSc
 const _PETSC_LOG_VIEW = Ref(false)
 const _PETSC_LOG_FILE = Ref{Union{Nothing, String}}(nothing)
 const _ACTIVE_TIMER = Ref{Any}(nothing)
+# Plastic Picard stops when the velocity change falls below this value.
+# The shear-band coupling tightens it: a 1e-4 stop leaves the localised
+# strain unsettled, and the next step then follows the wrong band.
+const _PICARD_STOL = Ref(1.0e-4)
+const _PICARD_MAXIT = Ref(200)
 const _CACHES = IdDict{Any, Any}()
 const _STRATEGY = Gridap.FESpaces.DefaultAssemblyStrategy()
 const _IN_BLOCK_SETUP = Ref(false)
@@ -485,11 +490,11 @@ function _wire_snes!(cache, problem)
         velocity = collect(lib.SNESGetSolution(_petsc_lib(), snes))[1:nu]
         change = _velocity_change(velocity, previous[])
         previous[] = velocity
-        change < 1.0e-4 && return lib.SNES_CONVERGED_SNORM_RELATIVE
+        change < _PICARD_STOL[] && return lib.SNES_CONVERGED_SNORM_RELATIVE
         # Free-slip plasticity localises more than no-slip and needs more
         # lagged-viscosity iterations once the band yields. The velocity-change
         # test still stops as soon as the step has settled.
-        it >= 200 && return lib.SNES_DIVERGED_MAX_IT
+        it >= _PICARD_MAXIT[] && return lib.SNES_DIVERGED_MAX_IT
         return lib.SNES_CONVERGED_ITERATING
     end
     # PETSc 3.25 has no SNES type named picard. SNESSetPicard is the Picard
@@ -729,7 +734,9 @@ function _solve_nonlinear!(problem; rtol)
         _prepare!(problem, rtol)
     end
     PETSc.set_tolerances!(cache.ksp; rtol = float(rtol))
-    PETSc.set_tolerances!(cache.snes; rtol = 1.0e-8, stol = 1.0e-4, atol = 1.0e-50, max_it = 200)
+    PETSc.set_tolerances!(
+        cache.snes; rtol = 1.0e-8, stol = _PICARD_STOL[], atol = 1.0e-50, max_it = _PICARD_MAXIT[],
+    )
     _guess!(cache.x, problem)
     _timed(:linear_solve) do
         PETSc.solve!(cache.x, cache.snes)

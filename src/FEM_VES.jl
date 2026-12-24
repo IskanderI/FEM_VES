@@ -16,6 +16,7 @@ Cartesian box without changing the assembler.
 """
 module FEM_VES
 
+using LinearAlgebra: \, norm
 using Gridap
 using Gridap.TensorValues: SymTensorValue
 using Gridap.Arrays
@@ -64,6 +65,8 @@ export cartesian_box,
     effective_viscosity,
     rectangle_split,
     solve_rectangle_coupling,
+    solve_shear_band_coupling,
+    solve_shear_band_coupling_rotated,
     brick_split,
     solve_brick_coupling,
     couple_brick_exchange,

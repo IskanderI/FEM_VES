@@ -1,0 +1,14 @@
+brick n=8  iterations=10  |ΔV|/|V|=5.663e-03  wall 54.995 s
+prism 8x4x4  iterations=20  |ΔV|/|V|=6.666e-02  wall 49.471 s
+3D shear band step 1  t=0.25  tauII 0.2431 … 0.4401
+3D shear band step 2  t=0.50  tauII 0.4561 … 0.7875
+3D shear band step 3  t=0.75  tauII 0.6431 … 1.0610
+3D shear band step 4  t=1.00  tauII 0.8073 … 1.2758
+3D shear band step 5  t=1.25  tauII 0.9515 … 1.4442
+3D shear band step 6  t=1.50  tauII 1.0782 … 1.5757
+3D shear band step 7  t=1.75  tauII 1.1931 … 1.6170
+3D shear band step 8  t=2.00  tauII 1.3283 … 1.6647
+3D shear band step 9  t=2.25  tauII 1.4245 … 1.6446
+3D shear band step 10  t=2.50  tauII 1.4963 … 1.6303
+3D shear band wall 71.902 s
+wrote 3D VTK
