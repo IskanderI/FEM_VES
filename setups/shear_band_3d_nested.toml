@@ -1,0 +1,19 @@
+# 3D plastic shear band, FEM_VES frame and FEM_VES inner brick.
+# n must be a multiple of 4.
+#   julia --project=. bin/fem_ves.jl setups/shear_band_3d_nested.toml
+
+[run]
+problem = "shear_band"
+mode = "nested"
+dimension = 3
+n = 8
+steps = 1
+output = "output/shear_band_3d_nested"
+verbose = true
+
+[coupling]
+x = [0.25, 0.75]
+y = [0.25, 0.75]
+z = [0.25, 0.75]
+maxiter = 20
+omega = 0.5

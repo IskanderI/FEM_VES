@@ -18,3 +18,7 @@ compare_shear_band/**
 !compare_shear_band/**/
 !compare_shear_band/**/*.jl
 !compare_shear_band/**/*.dat
+
+# Driver output. Accepted 3D VTK stays under compare_3d/ and is ignored by *.vtk.
+/output/
+environments/coupled/Manifest.toml

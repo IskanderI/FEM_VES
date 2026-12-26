@@ -13,6 +13,10 @@ Plasticity and rate-and-state use PETSc's Picard iteration (`SNESSetPicard`) aro
 Stress from the previous time step is stored at Gauss points. The mesh enters
 only as a Gridap `DiscreteModel`, so a later body-fitted mesh can replace the
 Cartesian box without changing the assembler.
+
+Coupling lives in `src/coupling`. JustRelax-inner coupling is an optional
+extension: load `JustRelax` in the same session and the `justrelax` run mode
+becomes available. FEM_VES itself does not require JustRelax.
 """
 module FEM_VES
 
@@ -26,6 +30,9 @@ using Gridap.Fields
 using Gridap.Geometry
 using Gridap.Geometry: add_tag!, get_isboundary_face, get_tag_from_name, restrict
 using GeoParams
+using TOML
+using Printf
+using Statistics
 
 include("model/materials.jl")
 include("mesh/cartesian.jl")
@@ -40,11 +47,15 @@ include("physics/ratestate.jl")
 include("physics/stokes.jl")
 include("solver/petsc.jl")
 include("solver/solve.jl")
-include("solver/couple.jl")
-include("solver/couple3d.jl")
+include("coupling/nested2d.jl")
+include("coupling/nested3d.jl")
 include("solver/hexsample.jl")
-include("solver/couple_prism.jl")
+include("coupling/prism.jl")
+include("coupling/shear3d.jl")
 include("model/problems.jl")
+include("io/setup.jl")
+include("io/output.jl")
+include("io/run.jl")
 
 export cartesian_box,
     fault_graded_vertices,
@@ -67,6 +78,7 @@ export cartesian_box,
     solve_rectangle_coupling,
     solve_shear_band_coupling,
     solve_shear_band_coupling_rotated,
+    solve_shear_band_coupling_3d,
     brick_split,
     solve_brick_coupling,
     couple_brick_exchange,
@@ -85,6 +97,28 @@ export cartesian_box,
     stress_invariant,
     drucker_prager_return,
     solve_rotated_coupling,
-    couple_rotated_exchange
+    couple_rotated_exchange,
+    read_setup,
+    run_setup,
+    justrelax_loaded,
+    solve_justrelax_shear_band,
+    couple_justrelax_rotated,
+    couple_justrelax_brick,
+    couple_justrelax_prism
+
+# Filled by the optional JustRelax extension.
+justrelax_loaded() = false
+function solve_justrelax_shear_band(; kwargs...)
+    error("JustRelax coupling needs `using JustRelax` in the same session")
+end
+function couple_justrelax_rotated(; kwargs...)
+    error("JustRelax coupling needs `using JustRelax` in the same session")
+end
+function couple_justrelax_brick(; kwargs...)
+    error("JustRelax coupling needs `using JustRelax` in the same session")
+end
+function couple_justrelax_prism(; kwargs...)
+    error("JustRelax coupling needs `using JustRelax` in the same session")
+end
 
 end

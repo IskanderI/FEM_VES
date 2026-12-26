@@ -1,0 +1,17 @@
+# Plastic shear band, FEM_VES frame and JustRelax inner square.
+# Needs JustRelax in the same session:
+#   julia --project=environments/coupled bin/fem_ves.jl setups/shear_band_2d_justrelax.toml
+
+[run]
+problem = "shear_band"
+mode = "justrelax"
+dimension = 2
+n = 16
+steps = 2
+output = "output/shear_band_2d_justrelax"
+verbose = true
+
+[coupling]
+maxiter = 60
+omega = 0.5
+ninner = 8

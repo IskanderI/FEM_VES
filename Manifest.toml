@@ -2,7 +2,7 @@
 
 julia_version = "1.12.6"
 manifest_format = "2.0"
-project_hash = "b7abf85913bd87810ef82211473e444bf2048e5c"
+project_hash = "b16a4847d67f6b28d60e172120782e429bf8b44a"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -454,10 +454,18 @@ uuid = "f43a241f-c20a-4ad4-852c-f6b1247861c6"
 version = "1.7.0"
 
 [[deps.FEM_VES]]
-deps = ["GeoParams", "Gridap", "LinearAlgebra", "MPI", "PETSc", "SparseArrays"]
+deps = ["GeoParams", "Gridap", "LinearAlgebra", "MPI", "PETSc", "Printf", "SparseArrays", "Statistics", "TOML"]
 path = "."
 uuid = "7c3e1a90-6b2d-4f58-9c14-2e8a5d0b6f31"
 version = "0.1.0"
+
+    [deps.FEM_VES.extensions]
+    FEM_VESJustRelaxExt = ["JustRelax", "ParallelStencil", "JustPIC"]
+
+    [deps.FEM_VES.weakdeps]
+    JustPIC = "10dc771f-8528-4cd9-9d3b-b21b2e693339"
+    JustRelax = "34418575-392d-4e26-8c6d-96b0910afa06"
+    ParallelStencil = "94395366-693c-11ea-3b26-d9b7aac5d958"
 
 [[deps.FFTW]]
 deps = ["AbstractFFTs", "FFTW_jll", "Libdl", "LinearAlgebra", "MKL_jll", "Preferences", "Reexport"]

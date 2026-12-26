@@ -1,0 +1,76 @@
+# FEM_VES
+
+Incompressible Maxwell viscoelasticity on a Taylor–Hood finite-element space.
+A regularised Drucker–Prager phase adds a return map on top of that Maxwell
+step. Coupling is part of the same package: one mesh, a nested FEM–FEM split,
+or a FEM_VES frame around a JustRelax inner block.
+
+Source lives in `src/`. A run is one TOML file in `setups/`.
+
+## Run
+
+```bash
+julia --project=. bin/fem_ves.jl setups/shear_band_2d_monolithic.toml
+julia --project=. bin/fem_ves.jl setups/shear_band_2d_nested.toml
+```
+
+JustRelax-inner coupling is optional. FEM_VES loads without JustRelax. To run
+a `justrelax` setup, use the coupled environment:
+
+```bash
+julia --project=environments/coupled -e 'using Pkg; Pkg.instantiate()'
+julia --project=environments/coupled bin/fem_ves.jl setups/shear_band_2d_justrelax.toml
+```
+
+The coupled environment currently points GeoParams at the local tree that
+exports `solve_series_τII`. That pin is machine-local; see
+`environments/coupled/Project.toml`.
+
+## Modes
+
+| `mode` | What runs |
+| --- | --- |
+| `monolithic` | One FEM_VES mesh |
+| `nested` | FEM_VES frame and FEM_VES inner block |
+| `justrelax` | FEM_VES frame and JustRelax inner block |
+
+`problem` is `shear_band`, `rectangle`, `rotated`, `brick`, `prism`,
+`sinking_inclusion`, or `simple_shear`.
+
+## Layout
+
+```
+src/mesh        Cartesian, rectangle, rotated, brick, prism splits
+src/physics     Maxwell, plasticity, rate-and-state, Stokes forms
+src/solver      PETSc Stokes solve
+src/coupling    FEM–FEM nested exchange
+src/io          TOML reader, driver, VTK helpers
+ext/            optional JustRelax coupling
+setups/         TOML run files
+bin/fem_ves.jl  driver
+examples/       library examples
+test/           regression tests
+compare_shear_band/   accepted 2D shear-band benchmarks
+compare_3d/           accepted 3D shear-band results
+```
+
+Later work can add marker-in-cell transport, MPI exchange between FEM_VES and
+JustRelax, and a cropped polygonal inclusion without changing this layout:
+mesh, physics, solver, coupling, and I/O stay separate.
+
+## Benchmarks kept with the code
+
+- 2D n=100 FEM–FEM nested shear band: `compare_shear_band/n100/`
+- 2D n=100 JustRelax-inner hybrid: `compare_shear_band/n100/jr_nested/`
+- 3D JustRelax-inner hybrid n=8, n=16, n=20: `compare_3d/jr_nested_n*`
+
+VTK files are gitignored and stay on disk.
+
+## Tests
+
+```bash
+julia --project=. -e 'using Pkg; Pkg.test()'
+```
+
+See `docs/coupling.md` for the exchange, the hybrid plastic load, and the
+current limitations.

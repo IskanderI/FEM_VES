@@ -1,0 +1,88 @@
+# Coupling
+
+FEM_VES can run the same model three ways.
+
+1. **Monolithic.** One mesh, one Stokes solve per time step.
+2. **Nested FEM–FEM.** The domain is split. The outer frame takes the inner
+   traction as a Neumann load. The inner block takes the outer velocity as
+   Dirichlet data. Anderson mixing iterates that exchange.
+3. **JustRelax-inner.** The frame stays FEM_VES. The inner block is JustRelax
+   DYREL. This mode needs `using JustRelax`.
+
+The driver is `bin/fem_ves.jl`. The setup file chooses the problem and the
+mode. Library entry points stay available: `solve_stokes!`,
+`solve_rectangle_coupling`, `solve_shear_band_coupling`,
+`solve_brick_coupling`, `couple_rotated_exchange`, and the JustRelax wrappers
+`solve_justrelax_shear_band`, `couple_justrelax_rotated`,
+`couple_justrelax_brick`, `couple_justrelax_prism`.
+
+## Exchange
+
+On an axis-aligned cut the plastic interface load is the consistent residual
+of the inner solve. Sampled stress is not used for that closed loop. Pressure
+is not shifted: Drucker–Prager yield uses absolute pressure.
+
+Viscous nested coupling may shift pressure onto the outer gauge. Plastic
+coupling must not.
+
+Each plastic time step restores the step-start history before every inner
+solve and commits history only after the interface traction has settled.
+JustRelax `solve_DYREL!` commits at the end of a solve, so the driver restores
+`τ_o`, accumulated plastic strain, and step-start `P`.
+
+## Hybrid JustRelax load
+
+Sampled JustRelax traction is accurate one-way. The closed n=100 plastic loop
+left the yielded branch. The production load is hybrid:
+
+1. JustRelax solves the inner domain and supplies velocity, stress, and
+   plastic history.
+2. That step-start history is copied onto a FEM inner mesh.
+3. The FEM mesh is solved with the same Dirichlet velocity.
+4. The consistent residual of the FEM solve is the outer Neumann load.
+
+JustRelax still owns the inner state. The FEM inner solve is the interface
+law.
+
+## Geometry
+
+The inner box is `[0.25, 0.75]` on each axis. 2D `n` must be a multiple of 4
+so the cut lies on grid lines. 3D JustRelax needs at least four cells on a
+side, so `n ≥ 8`. Coarse 3D phase fill uses cell overlap: at n=8 no
+JustRelax cell centre lies inside radius 0.1.
+
+3D interpolation uses global coordinates. The JustRelax geometry origin
+already places the inner axes in the unit cube.
+
+## Accepted results
+
+2D n=100 hybrid, 10 steps: same-run FEM `epsII` correlation 0.9588.
+
+3D hybrid n=16: full `epsII` correlation 0.9752. VTK:
+`compare_3d/jr_nested_n16/vtk/`.
+
+3D hybrid n=20: full `epsII` correlation 0.9801. VTK:
+`compare_3d/jr_nested_n20/vtk/`.
+
+Those 3D files stay in place. New runs write to `output/`.
+
+## Limitations
+
+- Hybrid coupling is not a pure JustRelax interface law. JustRelax cannot
+  supply a consistent residual on this closed Dirichlet box.
+- Inner 3D `tauII` correlation is weaker than `epsII`.
+- 2D n=100 still needs 60 coupling iterations after yield.
+- Inclined nested plastic coupling already failed.
+- Coupling is expensive and currently serial.
+- History restore lives in the driver, because DYREL commits at the end of
+  each solve.
+
+## Later extensions
+
+The layout keeps mesh, physics, solver, coupling, and I/O separate so later
+work can add:
+
+- marker-in-cell transport
+- MPI exchange between FEM_VES and JustRelax
+- cropping a square inclusion to a polygon when a corner sticks out of the
+  model

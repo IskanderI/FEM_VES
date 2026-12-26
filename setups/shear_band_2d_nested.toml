@@ -1,0 +1,17 @@
+# Plastic shear band, FEM_VES frame and FEM_VES inner square.
+#   julia --project=. bin/fem_ves.jl setups/shear_band_2d_nested.toml
+
+[run]
+problem = "shear_band"
+mode = "nested"
+dimension = 2
+n = 16
+steps = 2
+output = "output/shear_band_2d_nested"
+verbose = true
+
+[coupling]
+x = [0.25, 0.75]
+y = [0.25, 0.75]
+maxiter = 60
+omega = 0.5

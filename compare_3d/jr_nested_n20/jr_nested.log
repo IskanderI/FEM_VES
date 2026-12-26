@@ -1,0 +1,26 @@
+shear couple step 1  t=0.25  iterations=15  |ΔV|/|V|=6.167e-03
+shear couple step 2  t=0.50  iterations=13  |ΔV|/|V|=7.274e-03
+shear couple step 3  t=0.75  iterations=13  |ΔV|/|V|=6.183e-03
+shear couple step 4  t=1.00  iterations=13  |ΔV|/|V|=5.129e-03
+shear couple step 5  t=1.25  iterations=13  |ΔV|/|V|=4.245e-03
+shear couple step 6  t=1.50  iterations=13  |ΔV|/|V|=3.464e-03
+shear couple step 7  t=1.75  iterations=13  |ΔV|/|V|=3.892e-03
+shear couple step 8  t=2.00  iterations=20  |ΔV|/|V|=6.759e-03
+shear couple step 9  t=2.25  iterations=24  |ΔV|/|V|=5.518e-03
+shear couple step 10  t=2.50  iterations=20  |ΔV|/|V|=9.344e-03
+n 20  inner JR 10  steps 10  hybrid
+monolithic wall 3473.575 s
+coupled wall 39941.087 s
+coupled / monolithic 11.50
+iterations [15, 13, 13, 13, 13, 13, 13, 20, 24, 20]
+velocity error [0.006166573561724599, 0.007274265561323914, 0.006182580095359998, 0.005129009075765174, 0.004245103102684555, 0.0034641378669162844, 0.003892329374432696, 0.006759116069288664, 0.00551829692619885, 0.00934376590066642]
+monolithic tauII 1.5476 … 1.6293
+coupled tauII 1.4859 … 1.6522
+monolithic epsII 0.7997 … 1.5484
+coupled epsII 0.7830 … 1.5309
+monolithic max epsII 1.5484 at (0.125, 0.975, 0.975)
+coupled max epsII 1.5309 at (0.625, 0.325, 0.325)
+full epsII corr 0.9801
+full tauII corr 0.8805
+outer epsII corr 0.9887
+wrote jr_nested VTK

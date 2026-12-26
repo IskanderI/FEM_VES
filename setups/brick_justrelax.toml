@@ -1,0 +1,14 @@
+# Viscous brick, FEM_VES frame and JustRelax inner block.
+#   julia --project=environments/coupled bin/fem_ves.jl setups/brick_justrelax.toml
+
+[run]
+problem = "brick"
+mode = "justrelax"
+dimension = 3
+n = 8
+output = "output/brick_justrelax"
+verbose = true
+
+[coupling]
+maxiter = 20
+omega = 0.5

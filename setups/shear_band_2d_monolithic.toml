@@ -1,0 +1,11 @@
+# Plastic shear band, one FEM_VES mesh.
+#   julia --project=. bin/fem_ves.jl setups/shear_band_2d_monolithic.toml
+
+[run]
+problem = "shear_band"
+mode = "monolithic"
+dimension = 2
+n = 16
+steps = 2
+output = "output/shear_band_2d_monolithic"
+verbose = true

@@ -1,0 +1,18 @@
+# Viscous prism, FEM_VES frame and JustRelax inner block.
+#   julia --project=environments/coupled bin/fem_ves.jl setups/prism_justrelax.toml
+
+[run]
+problem = "prism"
+mode = "justrelax"
+dimension = 3
+output = "output/prism_justrelax"
+verbose = true
+
+[coupling]
+nξ = 8
+nη = 4
+n_out = 3
+n_strike = 4
+angle = 45.0
+maxiter = 20
+omega = 0.5

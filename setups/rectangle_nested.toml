@@ -1,0 +1,16 @@
+# Viscous sinking rectangle, FEM_VES frame and FEM_VES inner block.
+#   julia --project=. bin/fem_ves.jl setups/rectangle_nested.toml
+
+[run]
+problem = "rectangle"
+mode = "nested"
+dimension = 2
+n = 16
+output = "output/rectangle_nested"
+verbose = true
+
+[coupling]
+x = [0.25, 0.75]
+y = [0.375, 0.625]
+maxiter = 15
+omega = 0.5

@@ -1,0 +1,17 @@
+# Viscous rotated rectangle, FEM_VES frame and JustRelax inner block.
+#   julia --project=environments/coupled bin/fem_ves.jl setups/rotated_justrelax.toml
+
+[run]
+problem = "rotated"
+mode = "justrelax"
+dimension = 2
+output = "output/rotated_justrelax"
+verbose = true
+
+[coupling]
+nξ = 8
+nη = 4
+n_out = 3
+angle = 45.0
+maxiter = 20
+omega = 0.5
