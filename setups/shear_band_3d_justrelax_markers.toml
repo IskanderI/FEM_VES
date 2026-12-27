@@ -1,0 +1,23 @@
+# 3D plastic shear band, FEM_VES frame and JustRelax inner brick, shared markers.
+# n must be a multiple of 4 and at least 8.
+#   julia --project=environments/coupled bin/fem_ves.jl setups/shear_band_3d_justrelax_markers.toml
+
+[run]
+problem = "shear_band"
+mode = "justrelax"
+dimension = 3
+n = 8
+steps = 1
+output = "output/shear_band_3d_justrelax_markers"
+verbose = true
+
+[coupling]
+maxiter = 20
+omega = 0.5
+ninner = 4
+
+[markers]
+enabled = true
+nxcell = 2
+history = true
+rotate = true

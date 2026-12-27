@@ -55,9 +55,13 @@ compare_shear_band/   accepted 2D shear-band benchmarks
 compare_3d/           accepted 3D shear-band results
 ```
 
-Later work can add marker-in-cell transport, MPI exchange between FEM_VES and
-JustRelax, and a cropped polygonal inclusion without changing this layout:
-mesh, physics, solver, coupling, and I/O stay separate.
+Markers are opt-in. Nested FEM–FEM can share one JustPIC set on the unit box
+or unit cube. JustRelax-inner uses that same set, with a stretched marker
+grid when the inner block is finer. The free surface is the top of the
+`surface_layers` lid: after a committed step those layers move with the
+fluid while the lid base stays fixed. Later work can add MPI exchange between
+FEM_VES and JustRelax, and a cropped polygonal inclusion without changing this
+layout: mesh, physics, solver, coupling, and I/O stay separate.
 
 ## Benchmarks kept with the code
 

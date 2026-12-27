@@ -72,6 +72,7 @@ function _run_shear_band(setup, log)
         end
         _log_line(log, @sprintf("monolithic wall %.3f s", wall))
         _write_velocity_vtk(problem, joinpath(vtk, "monolithic"))
+        _write_marker_vtk(problem, joinpath(vtk, "markers"))
         return (; problem, wall)
     elseif setup.mode == "nested"
         coupling = if setup.dimension == 2
@@ -83,6 +84,7 @@ function _run_shear_band(setup, log)
                 maxiter = _setup_int(setup, "maxiter", 60),
                 ω = _setup_float(setup, "omega", 0.5),
                 verbose = setup.verbose,
+                markers = setup_markers(setup),
             )
         else
             solve_shear_band_coupling_3d(;
@@ -94,6 +96,7 @@ function _run_shear_band(setup, log)
                 maxiter = _setup_int(setup, "maxiter", 60),
                 ω = _setup_float(setup, "omega", 0.5),
                 verbose = setup.verbose,
+                markers = setup_markers(setup),
             )
         end
         mono = _shear_cell_rows(coupling.monolithic)
@@ -109,6 +112,8 @@ function _run_shear_band(setup, log)
         _write_velocity_vtk(coupling.monolithic, joinpath(vtk, "monolithic"))
         _write_velocity_vtk(coupling.outer, joinpath(vtk, "outer"))
         _write_velocity_vtk(coupling.inner, joinpath(vtk, "inner"))
+        _write_marker_vtk(coupling.monolithic, joinpath(vtk, "markers_monolithic"))
+        _write_marker_vtk(coupling.outer, joinpath(vtk, "markers"))
         return coupling
     elseif setup.mode == "justrelax"
         return solve_justrelax_shear_band(;
@@ -121,12 +126,14 @@ function _run_shear_band(setup, log)
             output = setup.output,
             verbose = setup.verbose,
             log,
+            markers = setup_markers(setup),
         )
     end
     throw(ArgumentError("unknown shear_band mode $(setup.mode)"))
 end
 
 function _run_rectangle(setup, log)
+    markers = setup_markers(setup)
     if setup.mode == "monolithic"
         n = setup.n
         materials = _rectangle_materials()
@@ -134,11 +141,18 @@ function _run_rectangle(setup, log)
         y = _setup_limits(setup, "y", (0.375, 0.625))
         model = cartesian_box((0.0, 1.0, 0.0, 1.0), (n, n))
         inside(point) = x[1] < point[1] < x[2] && y[1] < point[2] < y[2] ? 2 : 1
-        problem = StokesProblem(model, materials, inside, _ -> VectorValue(0.0, 0.0); dt = 1.0, degree = 4)
-        wall = @elapsed solve_stokes!(problem)
+        problem = StokesProblem(
+            model, materials, inside, _ -> VectorValue(0.0, 0.0);
+            dt = 1.0, degree = 4, markers = markers,
+        )
+        wall = 0.0
+        for _ in 1:setup.steps
+            wall += @elapsed solve_stokes!(problem)
+        end
         center = sample_velocity(problem, (0.5, 0.5))
         _log_line(log, @sprintf("monolithic wall %.3f s  center Vy %.6e", wall, center[2]))
         _write_velocity_vtk(problem, joinpath(setup.output, "vtk", "monolithic"))
+        _write_marker_vtk(problem, joinpath(setup.output, "vtk", "markers"))
         return (; problem, wall)
     end
     coupling = solve_rectangle_coupling(;
@@ -148,11 +162,15 @@ function _run_rectangle(setup, log)
         maxiter = _setup_int(setup, "maxiter", 25),
         ω = _setup_float(setup, "omega", 0.5),
         verbose = setup.verbose,
+        markers,
+        steps = setup.steps,
     )
     _log_line(log, @sprintf("iterations %d  |ΔV|/|V| %.3e", coupling.iterations, coupling.velocity_error))
     _write_velocity_vtk(coupling.monolithic, joinpath(setup.output, "vtk", "monolithic"))
     _write_velocity_vtk(coupling.outer, joinpath(setup.output, "vtk", "outer"))
     _write_velocity_vtk(coupling.inner, joinpath(setup.output, "vtk", "inner"))
+    _write_marker_vtk(coupling.monolithic, joinpath(setup.output, "vtk", "markers_monolithic"))
+    _write_marker_vtk(coupling.outer, joinpath(setup.output, "vtk", "markers"))
     return coupling
 end
 
@@ -191,17 +209,23 @@ end
 
 function _run_brick(setup, log)
     n = setup.n
+    markers = setup_markers(setup)
     if setup.mode == "monolithic"
         split = brick_split(n)
         materials = _rectangle_materials()
         inside(point) = in_brick(point, split.box) ? 2 : 1
         problem = StokesProblem(
-            split.model, materials, inside, _ -> VectorValue(0.0, 0.0, 0.0); dt = 1.0, degree = 4,
+            split.model, materials, inside, _ -> VectorValue(0.0, 0.0, 0.0);
+            dt = 1.0, degree = 4, markers = markers,
         )
-        wall = @elapsed solve_stokes!(problem)
+        wall = 0.0
+        for _ in 1:setup.steps
+            wall += @elapsed solve_stokes!(problem)
+        end
         center = sample_velocity(problem, (0.5, 0.5, 0.5))
         _log_line(log, @sprintf("monolithic wall %.3f s  center Vz %.6e", wall, center[3]))
         _write_velocity_vtk(problem, joinpath(setup.output, "vtk", "monolithic"))
+        _write_marker_vtk(problem, joinpath(setup.output, "vtk", "markers"))
         return (; problem, wall)
     elseif setup.mode == "nested"
         coupling = solve_brick_coupling(;
@@ -209,11 +233,15 @@ function _run_brick(setup, log)
             maxiter = _setup_int(setup, "maxiter", 20),
             ω = _setup_float(setup, "omega", 0.5),
             verbose = setup.verbose,
+            markers,
+            steps = setup.steps,
         )
         _log_line(log, @sprintf("iterations %d  |ΔV|/|V| %.3e", coupling.iterations, coupling.velocity_error))
         _write_velocity_vtk(coupling.monolithic, joinpath(setup.output, "vtk", "monolithic"))
         _write_velocity_vtk(coupling.outer, joinpath(setup.output, "vtk", "outer"))
         _write_velocity_vtk(coupling.inner, joinpath(setup.output, "vtk", "inner"))
+        _write_marker_vtk(coupling.monolithic, joinpath(setup.output, "vtk", "markers_monolithic"))
+        _write_marker_vtk(coupling.outer, joinpath(setup.output, "vtk", "markers"))
         return coupling
     end
     return couple_justrelax_brick(;
@@ -271,6 +299,11 @@ function _run_sinking(setup, log)
     vy = sample_velocity(problem, (0.5, 0.5))[2]
     _log_line(log, @sprintf("sinking inclusion n=%d  wall %.3f s  center Vy %.6e", setup.n, wall, vy))
     _write_velocity_vtk(problem, joinpath(setup.output, "vtk", "monolithic"))
+    _write_marker_vtk(problem, joinpath(setup.output, "vtk", "markers"))
+    if problem.markers !== nothing
+        centroid = marker_centroid(problem.markers, 2)
+        _log_line(log, @sprintf("marker inclusion centroid %.6e %.6e", centroid[1], centroid[2]))
+    end
     return (; problem, wall)
 end
 

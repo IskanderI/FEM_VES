@@ -1,9 +1,10 @@
 """
-    solve_brick_coupling(; n, x, y, z, maxiter, ω)
+    solve_brick_coupling(; n, x, y, z, maxiter, ω, markers, steps)
 
 Viscous Stokes on the unit cube with a heavier axis-aligned brick. `+z` is up.
 `monolithic` is one mesh. `outer` and `inner` are the frame and the brick,
 coupled by the same Dirichlet–Neumann iteration as the 2D rectangle.
+With `markers`, outer and inner share one JustPIC set on the parent cube.
 """
 function solve_brick_coupling(;
         n::Integer = 4,
@@ -13,9 +14,15 @@ function solve_brick_coupling(;
         maxiter::Integer = 20,
         ω::Real = 0.5,
         verbose::Bool = false,
+        markers = nothing,
+        steps::Integer = 1,
     )
     split = brick_split(n; x = x, y = y, z = z)
-    return _solve_brick(split, _ -> VectorValue(0.0, 0.0, 0.0); maxiter, ω, verbose)
+    marker_opts = marker_kwargs(markers)
+    marker_opts === nothing && return _solve_brick(
+        split, _ -> VectorValue(0.0, 0.0, 0.0); maxiter, ω, verbose,
+    )
+    return _solve_brick_markers(split; maxiter, ω, verbose, steps, marker_opts)
 end
 
 """
@@ -187,6 +194,107 @@ function _solve_brick(split, zero_velocity; maxiter, ω, verbose)
         rebind_dirichlet!(inner, point -> _outer_trace3(outer_velocity, point, geometry))
         solve_stokes!(inner)
         velocity_error = _velocity_error_fem3(monolithic, outer, inner, geometry)
+    end
+    return RectangleCoupling(monolithic, outer, inner, split, iterations, velocity_error)
+end
+
+function _couple_brick_markers!(
+        monolithic, outer, inner, geometry, coordinates, samples; maxiter, ω, verbose,
+    )
+    history_g = Vector{Vector{Float64}}()
+    history_r = Vector{Vector{Float64}}()
+    velocity_error = Inf
+    best_error = Inf
+    best_traction = Float64[]
+    stalled = 0
+    iterations = 0
+    for iter in 1:maxiter
+        iterations = iter
+        solve_stokes!(outer; commit = false)
+        outer_velocity = _sampler(outer.uh)
+        rebind_dirichlet!(inner, point -> _outer_trace3(outer_velocity, point, geometry))
+        solve_stokes!(inner; commit = false)
+        shift = _pressure_shift(inner, outer, geometry)
+        inner_gradient = _sampler(∇(inner.uh))
+        inner_pressure = _sampler(inner.ph)
+        applied = _flatten_traction3(samples)
+        proposed = similar(applied)
+        index = 1
+        for cell in coordinates
+            for point in cell
+                value = -_inner_traction(inner_gradient, inner_pressure, point, geometry, shift)
+                proposed[index] = value[1]
+                proposed[index + 1] = value[2]
+                proposed[index + 2] = value[3]
+                index += 3
+            end
+        end
+        velocity_error = _velocity_error_fem3(monolithic, outer, inner, geometry)
+        verbose && println(
+            "couple ", iter, "  |ΔV|/|V| = ", velocity_error, "  pressure shift = ", shift,
+        )
+        if velocity_error < best_error * 0.99
+            best_error = velocity_error
+            best_traction = applied
+            stalled = 0
+        else
+            stalled += 1
+        end
+        (velocity_error < 1.0e-3 || (best_error < 1.0e-2 && stalled >= 2)) && break
+        updated = _anderson(
+            history_g, history_r, applied, proposed .- applied; depth = 8, β = float(ω),
+        )
+        _scatter_traction3!(samples, updated)
+    end
+    if best_error < velocity_error
+        _scatter_traction3!(samples, best_traction)
+        solve_stokes!(outer; commit = false)
+        outer_velocity = _sampler(outer.uh)
+        rebind_dirichlet!(inner, point -> _outer_trace3(outer_velocity, point, geometry))
+        solve_stokes!(inner; commit = false)
+        velocity_error = _velocity_error_fem3(monolithic, outer, inner, geometry)
+    end
+    return iterations, velocity_error
+end
+
+function _solve_brick_markers(split; maxiter, ω, verbose, steps, marker_opts)
+    box = split.box
+    geometry = _brick_geometry(box)
+    materials = _rectangle_materials()
+    inside(point) = geometry.inside(point) ? 2 : 1
+    zero_velocity = _ -> VectorValue(0.0, 0.0, 0.0)
+    history = Bool(get(marker_opts, :history, false))
+    rotate = Bool(get(marker_opts, :rotate, true))
+    nxcell = get(marker_opts, :nxcell, 4)
+    monolithic = StokesProblem(
+        split.model, materials, inside, zero_velocity; dt = 1.0, degree = 4,
+    )
+    outer = StokesProblem(
+        split.outer, materials, inside, zero_velocity;
+        dt = 1.0, degree = 4, dirichlet_tags = "boundary", zero_pressure_mean = false,
+        neumann_tag = "interface",
+    )
+    inner = StokesProblem(
+        split.inner, materials, inside, zero_velocity;
+        dt = 1.0, degree = 4, dirichlet_tags = "interface", zero_pressure_mean = true,
+    )
+    vertices = marker_vertices(split.model)
+    share_markers!(vertices, inside, 2, (monolithic,); nxcell, history, rotate)
+    share_markers!(vertices, inside, 2, (outer, inner); nxcell, history, rotate)
+    interface = Boundary(split.outer, tags = "interface")
+    coordinates = collect(
+        get_physical_coordinate(interface)(get_cell_points(Measure(interface, outer.degree))),
+    )
+    samples = [zeros(VectorValue{3, Float64}, length(cell)) for cell in coordinates]
+    outer.traction.f = samples
+    iterations = 0
+    velocity_error = Inf
+    for _ in 1:steps
+        solve_stokes!(monolithic)
+        iterations, velocity_error = _couple_brick_markers!(
+            monolithic, outer, inner, geometry, coordinates, samples; maxiter, ω, verbose,
+        )
+        commit_nested_markers!(outer, inner, geometry)
     end
     return RectangleCoupling(monolithic, outer, inner, split, iterations, velocity_error)
 end

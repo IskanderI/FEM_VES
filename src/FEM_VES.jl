@@ -53,8 +53,10 @@ include("markers/project.jl")
 include("markers/advect.jl")
 include("markers/history.jl")
 include("markers/quadrature.jl")
+include("markers/nested.jl")
 include("solver/petsc.jl")
 include("solver/solve.jl")
+include("solver/ale.jl")
 include("coupling/nested2d.jl")
 include("coupling/nested3d.jl")
 include("solver/hexsample.jl")
@@ -96,6 +98,7 @@ export cartesian_box,
     rotated_split,
     rotated_surface_layers,
     rotated_surface_inclusion,
+    tag_surface_layers!,
     tag_free_surface!,
     rotated_inclusion,
     shear_band,
@@ -115,6 +118,7 @@ export cartesian_box,
     couple_justrelax_prism,
     MarkerSet,
     marker_vertices,
+    stretched_marker_vertices,
     enable_markers!,
     assign_marker_phases!,
     project_phase_ratios!,
@@ -126,7 +130,15 @@ export cartesian_box,
     marker_phase,
     marker_points,
     foreach_marker,
-    commit_markers!
+    commit_markers!,
+    commit_nested_markers!,
+    marker_history_nodes,
+    marker_stress_at,
+    marker_plastic_at,
+    write_marker_vtk,
+    enable_ale!,
+    move_ale!,
+    surface_height
 
 # Filled by the optional JustRelax extension.
 justrelax_loaded() = false

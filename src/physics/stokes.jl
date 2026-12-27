@@ -56,6 +56,9 @@ mutable struct StokesProblem{D, F}
     phase_q
     ρ_q
     ρ_field
+    udiri
+    ale::Bool
+    ale_state
 end
 
 function StokesProblem(
@@ -108,6 +111,7 @@ function StokesProblem(
         rsf, composites, Ω_q, b_q, Vp_q, float(P_confining),
         float(viscosity_cutoff[1]), float(viscosity_cutoff[2]), Inf, 0.0,
         nothing, nothing, nothing, nothing, nothing,
+        udiri, false, nothing,
     )
     markers === nothing || markers === false || _attach_markers!(problem, markers)
     return problem
@@ -205,6 +209,7 @@ function rebind_dirichlet!(problem::StokesProblem, udiri)
     )
     problem.trial = trial
     problem.test = test
+    problem.udiri = udiri
     drop_stokes_cache!(problem)
     return problem
 end

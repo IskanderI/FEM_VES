@@ -52,11 +52,11 @@ end
 """
 Rotated box with a conforming lid on the original top.
 
-The rectangle and the eight frame blocks are the `rotated_split` mesh. Ten
-layers are added above `y = 1`, welded to the nodes already on that edge, so
-the interior geometry does not change. Layer 1 is the thinnest and its top
+The rectangle and the eight frame blocks are the `rotated_split` mesh. The
+lid is welded to the body top at `base_y`, which defaults to 1 and may be any
+flat height that matches that top. Layer 1 is the thinnest and its top
 boundary is the free surface. The lid follows
-`y = 1 + band + amplitude * sin(π x)^2`, flat against the side walls and
+`y = base_y + band + amplitude * sin(π x)^2`, flat against the side walls and
 highest at the center.
 """
 struct SurfaceLayerMesh{G}
@@ -64,6 +64,7 @@ struct SurfaceLayerMesh{G}
     region::Vector{Int}
     surface_layer::Vector{Int}
     frame::SlabFrame
+    base_y::Float64
 end
 
 function rotated_surface_layers(;
@@ -77,11 +78,13 @@ function rotated_surface_layers(;
         band::Real = 0.1,
         growth::Real = 4,
         amplitude::Real = 0.04,
+        base_y::Real = 1,
     )
     layers >= 2 || throw(ArgumentError("the surface lid needs at least two layers"))
     band > 0 || throw(ArgumentError("the surface lid thickness must be positive"))
     growth > 1 || throw(ArgumentError("the surface layers must thicken toward the box"))
     amplitude >= 0 || throw(ArgumentError("the topographic amplitude must be non-negative"))
+    base_y = float(base_y)
     nodes, index, cells, n_inner, frame = _rotated_body(;
         nξ = nξ,
         nη = nη,
@@ -93,6 +96,9 @@ function rotated_surface_layers(;
     n_body = length(cells)
     mask = [trues(n_inner); falses(n_body - n_inner)]
     chain = _top_chain(_quad_model(nodes, cells), mask, frame)
+    all(i -> abs(nodes[i][2] - base_y) <= 1.0e-8, chain) || throw(
+        ArgumentError("surface_layers base_y=$base_y does not match the body top"),
+    )
     ordinates = _graded_ordinates(Int(layers), Float64(growth))
     column = Matrix{Int}(undef, length(chain), Int(layers) + 1)
     for i in eachindex(chain)
@@ -103,7 +109,7 @@ function rotated_surface_layers(;
         for i in eachindex(chain)
             x = nodes[chain[i]][1]
             height = band + amplitude * sin(π * x)^2
-            column[i, level] = _weld!(nodes, index, VectorValue(x, 1 + fraction * height))
+            column[i, level] = _weld!(nodes, index, VectorValue(x, base_y + fraction * height))
         end
     end
     surface_layer = zeros(Int, n_body)
@@ -130,7 +136,37 @@ function rotated_surface_layers(;
     region[(n_inner + 1):n_body] .= 2
     region[(n_body + 1):end] .= 3
     grid = UnstructuredGrid(nodes, Table(cells), [QUAD4], fill(Int8(1), length(cells)))
-    return SurfaceLayerMesh(grid, region, surface_layer, frame)
+    return SurfaceLayerMesh(grid, region, surface_layer, frame, base_y)
+end
+
+"""
+    tag_surface_layers!(model, mesh::SurfaceLayerMesh)
+
+Mark the lid cells as the `surface_layers` domain. Those cells may move with
+the free surface. The body below `mesh.base_y` stays fixed.
+"""
+function tag_surface_layers!(model, mesh::SurfaceLayerMesh)
+    length(mesh.region) == num_cells(model) || throw(
+        ArgumentError("surface_layers tags must match the mesh cells"),
+    )
+    return tag_surface_layers!(model, mesh.region .== 3)
+end
+
+function tag_surface_layers!(model, lid::AbstractVector{Bool})
+    labels = get_face_labeling(model)
+    "surface_layers" in labels.tag_to_name && return model
+    D = num_cell_dims(model)
+    cell_entity = labels.d_to_dface_to_entity[D + 1]
+    new_entity = Int32(maximum(maximum, labels.d_to_dface_to_entity) + 1)
+    tagged = 0
+    for cell in eachindex(lid)
+        lid[cell] || continue
+        cell_entity[cell] = new_entity
+        tagged += 1
+    end
+    tagged > 0 || throw(ArgumentError("the mesh has no surface_layers cells to tag"))
+    add_tag!(labels, "surface_layers", Int32[new_entity])
+    return model
 end
 
 function _slab_frame(half_length, half_width, angle)

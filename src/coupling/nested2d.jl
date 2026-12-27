@@ -31,6 +31,8 @@ function solve_rectangle_coupling(;
         maxiter::Integer = 25,
         ω::Real = 0.5,
         verbose::Bool = false,
+        markers = nothing,
+        steps::Integer = 1,
     )
     split = rectangle_split(n; x = x, y = y)
     box = split.box
@@ -40,8 +42,12 @@ function solve_rectangle_coupling(;
         point -> _on_box_boundary(point, box),
         VectorValue(0.5 * (box[1] + box[2]), box[3]),
     )
-    return _solve_coupling(
+    marker_opts = marker_kwargs(markers)
+    marker_opts === nothing && return _solve_coupling(
         split.model, split.inner, split.outer, split, geometry; maxiter, ω, verbose,
+    )
+    return _solve_rectangle_coupling_markers(
+        split, geometry; maxiter, ω, verbose, steps, marker_opts,
     )
 end
 
@@ -263,6 +269,105 @@ function _solve_coupling(model, inner_model, outer_model, split, geometry; maxit
     return RectangleCoupling(monolithic, outer, inner, split, iterations, velocity_error)
 end
 
+function _couple_rectangle_markers!(
+        monolithic, outer, inner, geometry, coordinates, samples; maxiter, ω, verbose,
+    )
+    history_g = Vector{Vector{Float64}}()
+    history_r = Vector{Vector{Float64}}()
+    velocity_error = Inf
+    best_error = Inf
+    best_traction = Float64[]
+    stalled = 0
+    iterations = 0
+    for iter in 1:maxiter
+        iterations = iter
+        solve_stokes!(outer; commit = false)
+        outer_velocity = _sampler(outer.uh)
+        rebind_dirichlet!(inner, point -> _outer_trace(outer_velocity, point, geometry))
+        solve_stokes!(inner; commit = false)
+        shift = _pressure_shift(inner, outer, geometry)
+        inner_gradient = _sampler(∇(inner.uh))
+        inner_pressure = _sampler(inner.ph)
+        applied = _flatten_traction(samples)
+        proposed = similar(applied)
+        index = 1
+        for cell in eachindex(coordinates)
+            for point in coordinates[cell]
+                value = -_inner_traction(inner_gradient, inner_pressure, point, geometry, shift)
+                proposed[index] = value[1]
+                proposed[index + 1] = value[2]
+                index += 2
+            end
+        end
+        velocity_error = _velocity_error(monolithic, outer, inner, geometry)
+        verbose && println(
+            "couple ", iter, "  |ΔV|/|V| = ", velocity_error, "  pressure shift = ", shift,
+        )
+        if velocity_error < best_error * 0.99
+            best_error = velocity_error
+            best_traction = applied
+            stalled = 0
+        else
+            stalled += 1
+        end
+        (velocity_error < 1.0e-3 || (best_error < 1.0e-2 && stalled >= 2)) && break
+        updated = _anderson(history_g, history_r, applied, proposed .- applied; depth = 8, β = float(ω))
+        _scatter_traction!(samples, updated)
+    end
+    if best_error < velocity_error
+        _scatter_traction!(samples, best_traction)
+        solve_stokes!(outer; commit = false)
+        outer_velocity = _sampler(outer.uh)
+        rebind_dirichlet!(inner, point -> _outer_trace(outer_velocity, point, geometry))
+        solve_stokes!(inner; commit = false)
+        velocity_error = _velocity_error(monolithic, outer, inner, geometry)
+    end
+    return iterations, velocity_error
+end
+
+function _solve_rectangle_coupling_markers(split, geometry; maxiter, ω, verbose, steps, marker_opts)
+    materials = _rectangle_materials()
+    inside(point) = geometry.inside(point) ? 2 : 1
+    history = Bool(get(marker_opts, :history, false))
+    rotate = Bool(get(marker_opts, :rotate, true))
+    nxcell = get(marker_opts, :nxcell, 4)
+    monolithic = StokesProblem(
+        split.model, materials, inside, _ -> VectorValue(0.0, 0.0); dt = 1.0, degree = 4,
+    )
+    outer = StokesProblem(
+        split.outer, materials, inside, _ -> VectorValue(0.0, 0.0);
+        dt = 1.0, degree = 4, dirichlet_tags = "boundary", zero_pressure_mean = false,
+        neumann_tag = "interface",
+    )
+    inner = StokesProblem(
+        split.inner, materials, inside, _ -> VectorValue(0.0, 0.0);
+        dt = 1.0, degree = 4, dirichlet_tags = "interface", zero_pressure_mean = true,
+    )
+    vertices = marker_vertices(split.model)
+    share_markers!(
+        vertices, inside, 2, (monolithic,);
+        nxcell, history, rotate,
+    )
+    share_markers!(
+        vertices, inside, 2, (outer, inner);
+        nxcell, history, rotate,
+    )
+    interface = Boundary(split.outer, tags = "interface")
+    coordinates = collect(get_physical_coordinate(interface)(get_cell_points(Measure(interface, outer.degree))))
+    samples = [zeros(VectorValue{2, Float64}, length(cell)) for cell in coordinates]
+    outer.traction.f = samples
+    iterations = 0
+    velocity_error = Inf
+    for _ in 1:steps
+        solve_stokes!(monolithic)
+        iterations, velocity_error = _couple_rectangle_markers!(
+            monolithic, outer, inner, geometry, coordinates, samples; maxiter, ω, verbose,
+        )
+        commit_nested_markers!(outer, inner, geometry)
+    end
+    return RectangleCoupling(monolithic, outer, inner, split, iterations, velocity_error)
+end
+
 function _flatten_traction(samples)
     values = Float64[]
     for cell in samples
@@ -367,6 +472,7 @@ function solve_shear_band_coupling(;
         maxiter::Integer = 60,
         ω::Real = 0.5,
         verbose::Bool = true,
+        markers = nothing,
     )
     split = rectangle_split(n; x = x, y = y)
     box = split.box
@@ -383,10 +489,12 @@ function solve_shear_band_coupling(;
         _shear_band_material(0.5, C, ϕ, true),
     )
     _, phase_at, udiri = _shear_setup(Val(2), n)
-    monolithic = shear_band(; n = n)
+    marker_opts = marker_kwargs(markers)
+    monolithic = shear_band(; n = n, markers = marker_opts)
     tags, masks = tag_box_free_slip!(split.outer)
+    outer_phase = marker_opts === nothing ? (_ -> 1) : phase_at
     outer = StokesProblem(
-        split.outer, materials, _ -> 1, udiri;
+        split.outer, materials, outer_phase, udiri;
         dt = 0.25, degree = 4, dirichlet_tags = tags, dirichlet_masks = masks,
         zero_pressure_mean = false, neumann_tag = "interface",
     )
@@ -394,6 +502,14 @@ function solve_shear_band_coupling(;
         split.inner, materials, phase_at, _ -> VectorValue(0.0, 0.0);
         dt = 0.25, degree = 4, dirichlet_tags = "interface", zero_pressure_mean = true,
     )
+    if marker_opts !== nothing
+        share_markers!(
+            marker_vertices(split.model), phase_at, 2, (outer, inner);
+            nxcell = get(marker_opts, :nxcell, 4),
+            history = Bool(get(marker_opts, :history, true)),
+            rotate = Bool(get(marker_opts, :rotate, true)),
+        )
+    end
     # The default plastic stop, a 1e-4 velocity change, leaves the strain
     # unsettled once the band yields. The next step then follows that strain.
     # 5e-5 still finishes the n = 100 shear band; 1e-6 does not, within 400 iterations.
@@ -419,6 +535,7 @@ function solve_shear_band_coupling(;
                 monolithic, outer, inner, geometry, coordinates, samples;
                 maxiter, ω, verbose, step, picard_stol, picard_maxit,
             )
+            outer.markers !== nothing && commit_nested_markers!(outer, inner, geometry)
             push!(step_iterations, iterations)
             push!(step_error, velocity_error)
         end
@@ -724,8 +841,10 @@ function _couple_shear_step!(
         )
         _scatter_traction!(samples, updated)
     end
-    update_stress!(outer, outer.uh)
-    update_stress!(inner, inner.uh)
+    if outer.markers === nothing
+        update_stress!(outer, outer.uh)
+        update_stress!(inner, inner.uh)
+    end
     return iterations, velocity_error
 end
 

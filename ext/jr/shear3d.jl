@@ -164,6 +164,159 @@ function in_box(point, box = BOX)
         box[5] < point[3] < box[6]
 end
 
+function in_closed_box(point, box = BOX)
+    x, y, z = point[1], point[2], point[3]
+    return box[1] <= x <= box[2] && box[3] <= y <= box[4] && box[5] <= z <= box[6]
+end
+
+function fill_phases_from_markers!(phases, markers, grid)
+    project_phase_ratios!(markers)
+    xci = collect.(grid.xci)
+    nx, ny, nz = length(xci[1]), length(xci[2]), length(xci[3])
+    phase1 = zeros(nx, ny, nz)
+    phase2 = zeros(nx, ny, nz)
+    for k in 1:nz, j in 1:ny, i in 1:nx
+        ratios = phase_ratios_at(markers, (xci[1][i], xci[2][j], xci[3][k]))
+        phase1[i, j, k] = ratios[1]
+        phase2[i, j, k] = ratios[2]
+    end
+    update_phase_ratios_3D!(phases, (phase1, phase2), grid.xci, grid.xvi)
+    return nothing
+end
+
+function _fill_centered!(dst, xs, ys, zs, sampler)
+    values = Array(dst)
+    nx, ny, nz = size(values)
+    for k in 1:nz, j in 1:ny, i in 1:nx
+        i <= length(xs) && j <= length(ys) && k <= length(zs) || continue
+        values[i, j, k] = sampler(xs[i], ys[j], zs[k])
+    end
+    copyto!(dst, values)
+    return nothing
+end
+
+function project_markers_to_inner!(inner, markers)
+    fill_phases_from_markers!(inner.phases, markers, inner.grid)
+    compute_viscosity!(inner.stokes, inner.phases, inner.args, inner.rheology, (-Inf, Inf))
+    markers.history || return nothing
+    nodes = marker_history_nodes(markers)
+    xci = collect.(inner.grid.xci)
+    xvi = collect.(inner.grid.xvi)
+    stokes = inner.stokes
+    stress(c) = (x, y, z) -> marker_stress_at(nodes, markers, (x, y, z))[c]
+    _fill_centered!(stokes.τ.xx, xci[1], xci[2], xci[3], stress(1))
+    _fill_centered!(stokes.τ.yy, xci[1], xci[2], xci[3], stress(2))
+    _fill_centered!(stokes.τ.zz, xci[1], xci[2], xci[3], stress(3))
+    _fill_centered!(stokes.τ.yz, xci[1], xvi[2], xvi[3], stress(4))
+    _fill_centered!(stokes.τ.xz, xvi[1], xci[2], xvi[3], stress(5))
+    _fill_centered!(stokes.τ.xy, xvi[1], xvi[2], xci[3], stress(6))
+    _fill_centered!(stokes.τ_o.xx, xci[1], xci[2], xci[3], stress(1))
+    _fill_centered!(stokes.τ_o.yy, xci[1], xci[2], xci[3], stress(2))
+    _fill_centered!(stokes.τ_o.zz, xci[1], xci[2], xci[3], stress(3))
+    _fill_centered!(stokes.τ_o.yz, xci[1], xvi[2], xvi[3], stress(4))
+    _fill_centered!(stokes.τ_o.xz, xvi[1], xci[2], xvi[3], stress(5))
+    _fill_centered!(stokes.τ_o.xy, xvi[1], xvi[2], xci[3], stress(6))
+    hasproperty(stokes.τ, :xx_v) && _fill_centered!(stokes.τ.xx_v, xvi[1], xvi[2], xvi[3], stress(1))
+    hasproperty(stokes.τ, :yy_v) && _fill_centered!(stokes.τ.yy_v, xvi[1], xvi[2], xvi[3], stress(2))
+    hasproperty(stokes.τ, :zz_v) && _fill_centered!(stokes.τ.zz_v, xvi[1], xvi[2], xvi[3], stress(3))
+    hasproperty(stokes.τ_o, :xx_v) && _fill_centered!(stokes.τ_o.xx_v, xvi[1], xvi[2], xvi[3], stress(1))
+    hasproperty(stokes.τ_o, :yy_v) && _fill_centered!(stokes.τ_o.yy_v, xvi[1], xvi[2], xvi[3], stress(2))
+    hasproperty(stokes.τ_o, :zz_v) && _fill_centered!(stokes.τ_o.zz_v, xvi[1], xvi[2], xvi[3], stress(3))
+    hasproperty(stokes.τ, :xy_c) && _fill_centered!(stokes.τ.xy_c, xci[1], xci[2], xci[3], stress(6))
+    hasproperty(stokes.τ, :xz_c) && _fill_centered!(stokes.τ.xz_c, xci[1], xci[2], xci[3], stress(5))
+    hasproperty(stokes.τ, :yz_c) && _fill_centered!(stokes.τ.yz_c, xci[1], xci[2], xci[3], stress(4))
+    hasproperty(stokes.τ_o, :xy_c) && _fill_centered!(stokes.τ_o.xy_c, xci[1], xci[2], xci[3], stress(6))
+    hasproperty(stokes.τ_o, :xz_c) && _fill_centered!(stokes.τ_o.xz_c, xci[1], xci[2], xci[3], stress(5))
+    hasproperty(stokes.τ_o, :yz_c) && _fill_centered!(stokes.τ_o.yz_c, xci[1], xci[2], xci[3], stress(4))
+    _fill_centered!(stokes.EII_pl, xci[1], xci[2], xci[3], (x, y, z) -> marker_plastic_at(nodes, markers, (x, y, z)))
+    return nothing
+end
+
+function _jr_velocity(field, x, y, z)
+    vx = interp3(field.xi_vx[1], field.xi_vx[2], field.xi_vx[3], field.Vx, x, y, z)
+    vy = interp3(field.xi_vy[1], field.xi_vy[2], field.xi_vy[3], field.Vy, x, y, z)
+    vz = interp3(field.xi_vz[1], field.xi_vz[2], field.xi_vz[3], field.Vz, x, y, z)
+    return (vx, vy, vz)
+end
+
+function _jr_gradient(field, x, y, z)
+    h = 1.0e-4
+    vp = _jr_velocity(field, x + h, y, z)
+    vm = _jr_velocity(field, x - h, y, z)
+    wp = _jr_velocity(field, x, y + h, z)
+    wm = _jr_velocity(field, x, y - h, z)
+    up = _jr_velocity(field, x, y, z + h)
+    um = _jr_velocity(field, x, y, z - h)
+    return (
+        (vp[1] - vm[1]) / (2h), (wp[1] - wm[1]) / (2h), (up[1] - um[1]) / (2h),
+        (vp[2] - vm[2]) / (2h), (wp[2] - wm[2]) / (2h), (up[2] - um[2]) / (2h),
+        (vp[3] - vm[3]) / (2h), (wp[3] - wm[3]) / (2h), (up[3] - um[3]) / (2h),
+    )
+end
+
+function _jr_vorticity(G)
+    return (G[8] - G[6], G[3] - G[7], G[4] - G[2])
+end
+
+function update_jr_marker_history!(outer, field, markers)
+    markers.history || return nothing
+    outer.uh === nothing && return nothing
+    strain_outer = FEM_VES._fe_field(ε(outer.uh))
+    pressure_outer = outer.ph === nothing ? (_ -> 0.0) : FEM_VES._fe_field(outer.ph)
+    gradient_outer = markers.rotate ? FEM_VES._fe_field(∇(outer.uh)) : nothing
+    dt = outer.dt
+    foreach_marker(markers) do ip, I, x
+        phase = outer.phases[marker_phase(markers, ip, I)]
+        if in_closed_box(x)
+            εxx = interp3(field.xci[1], field.xci[2], field.xci[3], field.εxx, x[1], x[2], x[3])
+            εyy = interp3(field.xci[1], field.xci[2], field.xci[3], field.εyy, x[1], x[2], x[3])
+            εzz = interp3(field.xci[1], field.xci[2], field.xci[3], field.εzz, x[1], x[2], x[3])
+            εxy = interp3(field.xvi[1], field.xvi[2], field.xci[3], field.εxy, x[1], x[2], x[3])
+            εxz = interp3(field.xvi[1], field.xci[2], field.xvi[3], field.εxz, x[1], x[2], x[3])
+            εyz = interp3(field.xci[1], field.xvi[2], field.xvi[3], field.εyz, x[1], x[2], x[3])
+            εq = SymTensorValue(εxx, εxy, εxz, εyy, εyz, εzz)
+            pressure = interp3(field.xci[1], field.xci[2], field.xci[3], field.P, x[1], x[2], x[3])
+            ω = markers.rotate ? _jr_vorticity(_jr_gradient(field, x[1], x[2], x[3])) : (0.0, 0.0, 0.0)
+        else
+            εq = strain_outer(x)
+            pressure = Float64(pressure_outer(x))
+            ω = gradient_outer === nothing ? (0.0, 0.0, 0.0) : FEM_VES._vorticity(gradient_outer(x), Val(3))
+        end
+        τ_old = FEM_VES._voigt_tensor(FEM_VES._marker_stress(markers, ip, I))
+        trial = FEM_VES.maxwell_stress(εq, τ_old, phase.η, phase.G, dt)
+        if outer.plastic
+            correction = drucker_prager_return(trial, Float64(pressure), phase, dt)
+            trial = correction.α * trial
+            FEM_VES._pset!(
+                markers.εpl, Float64(FEM_VES._pget(markers.εpl, ip, I)) + correction.λ * dt, ip, I,
+            )
+        end
+        τ_new = FEM_VES._tensor_voigt(trial)
+        markers.rotate && (τ_new = FEM_VES._rotate_marker_stress(τ_new, ω, dt))
+        FEM_VES._set_marker_stress!(markers, ip, I, τ_new)
+    end
+    return nothing
+end
+
+function commit_jr_markers!(outer, fem, inner, markers)
+    field = inner.field
+    field === nothing && return nothing
+    update_jr_marker_history!(outer, field, markers)
+    outer_velocity = FEM_VES._fe_velocity(outer.uh)
+    velocity(x) = if in_closed_box(x)
+        _jr_velocity(field, x[1], x[2], x[3])
+    else
+        value = outer_velocity(x)
+        (Float64(value[1]), Float64(value[2]), Float64(value[3]))
+    end
+    advect_markers!(markers, velocity, outer.dt)
+    project_phase_ratios!(markers)
+    FEM_VES._refresh_marker_problem!(outer)
+    fem.markers === markers && FEM_VES._refresh_marker_problem!(fem)
+    project_markers_to_inner!(inner, markers)
+    return nothing
+end
+
 function interp3(xs, ys, zs, values, x, y, z)
     i = clamp(searchsortedlast(xs, x), 1, length(xs) - 1)
     j = clamp(searchsortedlast(ys, y), 1, length(ys) - 1)
@@ -479,13 +632,15 @@ function hybrid_traction(fem, history, grid, velocity, coordinates)
     return consistent_interface_traction(fem, coordinates)
 end
 
-function make_fem_inner(split)
+function make_fem_inner(split; markers = nothing)
     materials = fem_materials()
     phase_at(x) = in_sphere(x[1], x[2], x[3]) ? 2 : 1
-    return StokesProblem(
+    fem = StokesProblem(
         split.inner, materials, phase_at, _ -> VectorValue(0.0, 0.0, 0.0);
         dt = DT, degree = 4, dirichlet_tags = "interface", zero_pressure_mean = true,
     )
+    markers === nothing || FEM_VES._attach_markers!(fem, markers)
+    return fem
 end
 
 function flatten_traction(samples)
@@ -555,7 +710,7 @@ function velocity_error(monolithic, outer, field)
     return mismatch / max(scale, eps())
 end
 
-function make_inner(n; ninner = n ÷ 2)
+function make_inner(n; ninner = n ÷ 2, markers = nothing)
     ni = (ninner, ninner, ninner)
     lengths = (BOX[2] - BOX[1], BOX[4] - BOX[3], BOX[6] - BOX[5])
     origin = (BOX[1], BOX[3], BOX[5])
@@ -563,7 +718,11 @@ function make_inner(n; ninner = n ÷ 2)
     grid = Geometry(ni, lengths; origin = origin)
     rheology = shear_rheology()
     phases = PhaseRatios(backend_JP, 2, ni)
-    fill_phases!(phases, grid, ni)
+    if markers === nothing
+        fill_phases!(phases, grid, ni)
+    else
+        fill_phases_from_markers!(phases, markers, grid)
+    end
     stokes = StokesArrays(backend, ni)
     ρg = @zeros(ni...), @zeros(ni...), @zeros(ni...)
     args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt = DT)
@@ -605,7 +764,7 @@ function couple_step!(
         updated = anderson(history_g, history_r, applied, proposed .- applied; depth = 8, β = float(ω))
         scatter_traction!(samples, updated)
     end
-    update_stress!(outer, outer.uh)
+    outer.markers === nothing && update_stress!(outer, outer.uh)
     return iterations, velocity, residual
 end
 
@@ -809,6 +968,7 @@ function main(;
         output = nothing,
         verbose = true,
         log = nothing,
+        markers = nothing,
     )
     (n % 4 == 0 && n >= 8) ||
         error("n must be a multiple of 4 and at least 8 so the brick has four cells on a side, got $n")
@@ -820,29 +980,46 @@ function main(;
     materials = fem_materials()
     udiri(x) = VectorValue(x[1], 0.0, -x[3])
     tags, masks = tag_box_free_slip!(split.outer)
+    marker_opts = FEM_VES.marker_kwargs(markers)
+    phase_at(x) = in_sphere(x[1], x[2], x[3]) ? 2 : 1
+    outer_phase = marker_opts === nothing ? (_ -> 1) : phase_at
     outer = StokesProblem(
-        split.outer, materials, _ -> 1, udiri;
+        split.outer, materials, outer_phase, udiri;
         dt = DT, degree = 4, dirichlet_tags = tags, dirichlet_masks = masks,
         zero_pressure_mean = false, neumann_tag = "interface",
     )
-    monolithic = shear_band(; n = n, dimension = 3)
+    monolithic = shear_band(; n = n, dimension = 3, markers = marker_opts)
+    shared = nothing
+    if marker_opts !== nothing
+        shared = MarkerSet(
+            stretched_marker_vertices(;
+                n, ninner, box = BOX, domain = (0.0, 1.0, 0.0, 1.0, 0.0, 1.0),
+            ),
+            phase_at, 2;
+            nxcell = get(marker_opts, :nxcell, 4),
+            history = Bool(get(marker_opts, :history, true)),
+            rotate = Bool(get(marker_opts, :rotate, true)),
+        )
+        FEM_VES._attach_markers!(outer, shared)
+    end
     interface = Boundary(split.outer, tags = "interface")
     coordinates = collect(
         get_physical_coordinate(interface)(get_cell_points(Measure(interface, outer.degree))),
     )
     samples = [zeros(VectorValue{3, Float64}, length(cell)) for cell in coordinates]
     outer.traction.f = samples
-    inner = make_inner(n; ninner)
-    fem = make_fem_inner(split)
+    inner = make_inner(n; ninner, markers = shared)
+    fem = make_fem_inner(split; markers = shared)
     picard_stol = 5.0e-5
     picard_maxit = 400
-    open(logpath, "w") do log
+    result = open(logpath, "w") do log
         try
             monolithic_s = 0.0
             coupled_s = 0.0
             step_iterations = Int[]
             step_error = Float64[]
             for step in 1:steps
+                shared !== nothing && project_markers_to_inner!(inner, shared)
                 monolithic_s += @elapsed solve_stokes!(
                     monolithic; picard_stol = picard_stol, picard_maxit = picard_maxit,
                 )
@@ -851,6 +1028,7 @@ function main(;
                         monolithic, outer, inner, fem, coordinates, samples;
                         maxiter, ω, verbose, step,
                     )
+                    shared !== nothing && commit_jr_markers!(outer, fem, inner, shared)
                     push!(step_iterations, iterations)
                     push!(step_error, velocity)
                 end
@@ -924,11 +1102,20 @@ function main(;
             write_midplane(joinpath(vtk, "jr_monolithic_epsII_mid.vtk"), fill_volume(mono, n, :epsII), "epsII")
             println("wrote jr_nested VTK")
             println(log, "wrote jr_nested VTK")
+            if shared !== nothing
+                write_marker_vtk(shared, joinpath(vtk, "markers"))
+                monolithic.markers !== nothing &&
+                    write_marker_vtk(monolithic.markers, joinpath(vtk, "markers_monolithic"))
+            end
+            return (;
+                monolithic, outer, fem, markers = shared,
+                monolithic_s, coupled_s, step_iterations, step_error,
+            )
         finally
             close_inner!(inner)
         end
     end
-    return nothing
+    return result
 end
 
 const solve_justrelax_shear_band_3d = main

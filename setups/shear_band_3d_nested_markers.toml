@@ -1,0 +1,24 @@
+# Nested 3D plastic shear band with one shared JustPIC marker set.
+#   julia --project=. bin/fem_ves.jl setups/shear_band_3d_nested_markers.toml
+
+[run]
+problem = "shear_band"
+mode = "nested"
+dimension = 3
+n = 8
+steps = 1
+output = "output/shear_band_3d_nested_markers"
+verbose = true
+
+[coupling]
+x = [0.25, 0.75]
+y = [0.25, 0.75]
+z = [0.25, 0.75]
+maxiter = 20
+omega = 0.5
+
+[markers]
+enabled = true
+nxcell = 2
+history = true
+rotate = true

@@ -18,6 +18,7 @@ function solve_shear_band_coupling_3d(;
         maxiter::Integer = 60,
         ω::Real = 0.5,
         verbose::Bool = true,
+        markers = nothing,
     )
     n % 4 == 0 || throw(ArgumentError("n must be a multiple of 4 so the cut lies on grid lines, got $n"))
     split = brick_split(n; x = x, y = y, z = z)
@@ -28,10 +29,12 @@ function solve_shear_band_coupling_3d(;
         _shear_band_material(0.5, C, ϕ, true),
     )
     _, phase_at, udiri = _shear_setup(Val(3), n)
-    monolithic = shear_band(; n = n, dimension = 3)
+    marker_opts = marker_kwargs(markers)
+    monolithic = shear_band(; n = n, dimension = 3, markers = marker_opts)
     tags, masks = tag_box_free_slip!(split.outer)
+    outer_phase = marker_opts === nothing ? (_ -> 1) : phase_at
     outer = StokesProblem(
-        split.outer, materials, _ -> 1, udiri;
+        split.outer, materials, outer_phase, udiri;
         dt = 0.25, degree = 4, dirichlet_tags = tags, dirichlet_masks = masks,
         zero_pressure_mean = false, neumann_tag = "interface",
     )
@@ -39,6 +42,14 @@ function solve_shear_band_coupling_3d(;
         split.inner, materials, phase_at, _ -> VectorValue(0.0, 0.0, 0.0);
         dt = 0.25, degree = 4, dirichlet_tags = "interface", zero_pressure_mean = true,
     )
+    if marker_opts !== nothing
+        share_markers!(
+            marker_vertices(split.model), phase_at, 2, (outer, inner);
+            nxcell = get(marker_opts, :nxcell, 4),
+            history = Bool(get(marker_opts, :history, true)),
+            rotate = Bool(get(marker_opts, :rotate, true)),
+        )
+    end
     picard_stol = 5.0e-5
     picard_maxit = 400
     interface = Boundary(split.outer, tags = "interface")
@@ -62,6 +73,7 @@ function solve_shear_band_coupling_3d(;
                 monolithic, outer, inner, geometry, coordinates, samples;
                 maxiter, ω, verbose, step, picard_stol, picard_maxit,
             )
+            outer.markers !== nothing && commit_nested_markers!(outer, inner, geometry)
             push!(step_iterations, iterations)
             push!(step_error, velocity_error)
         end
@@ -112,8 +124,10 @@ function _couple_shear_step_3d!(
         )
         _scatter_traction3!(samples, updated)
     end
-    update_stress!(outer, outer.uh)
-    update_stress!(inner, inner.uh)
+    if outer.markers === nothing
+        update_stress!(outer, outer.uh)
+        update_stress!(inner, inner.uh)
+    end
     return iterations, velocity_error
 end
 

@@ -58,7 +58,9 @@ end
 
 RK2-advect every live marker with `velocity(x)`, clamp to the domain, then
 rebucket with JustPIC `move_particles!`. `velocity` may return a tuple or a
-Gridap `VectorValue`.
+Gridap `VectorValue`. Injection is repeated while a cell stays below
+`min_xcell`: JustPIC copies donors from the 3ⁿ neighbourhood, and one RK2
+step can open a hole wider than one cell.
 """
 function advect_markers!(markers::MarkerSet{D}, velocity, dt; inject::Bool = true) where {D}
     dt = float(dt)
@@ -80,7 +82,23 @@ function advect_markers!(markers::MarkerSet{D}, velocity, dt; inject::Bool = tru
     end
     args = _particle_args(markers)
     JustPIC.move_particles!(particles, args)
-    inject && JustPIC.inject_particles!(particles, args)
+    inject && _restore_marker_occupancy!(markers, args)
+    return markers
+end
+
+function _restore_marker_occupancy!(markers::MarkerSet, args)
+    particles = markers.particles
+    JustPIC.inject_particles!(particles, args)
+    target = Int(particles.min_xcell)
+    previous = marker_count(markers)
+    ncell = prod(length(axis) - 1 for axis in markers.vertices)
+    for _ in 1:ncell
+        minimum(marker_cell_counts(markers)) >= target && return markers
+        JustPIC.inject_particles!(particles, args)
+        total = marker_count(markers)
+        total == previous && return markers
+        previous = total
+    end
     return markers
 end
 

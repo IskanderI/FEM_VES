@@ -133,6 +133,33 @@ function project_marker_history!(problem::StokesProblem)
     return nothing
 end
 
+"""
+    marker_history_nodes(markers)
+
+Q1 nodal projection of marker stress and plastic strain. Empty nodes stay zero.
+"""
+function marker_history_nodes(markers::MarkerSet{D}) where {D}
+    markers.history || throw(ArgumentError("marker history is not allocated"))
+    nnode = _node_shape(markers.vertices)
+    ncomp = D == 2 ? 3 : 6
+    nodal = ntuple(_ -> zeros(nnode), ncomp)
+    weight = zeros(nnode)
+    for c in 1:ncomp
+        project_marker_scalar!(nodal[c], weight, markers, (ip, I) -> _marker_stress(markers, ip, I)[c])
+    end
+    plastic = zeros(nnode)
+    project_marker_scalar!(plastic, weight, markers, (ip, I) -> Float64(_pget(markers.εpl, ip, I)))
+    return (; stress = nodal, plastic)
+end
+
+function marker_stress_at(nodes, markers::MarkerSet, x)
+    return ntuple(c -> scalar_at(nodes.stress[c], markers, x), length(nodes.stress))
+end
+
+function marker_plastic_at(nodes, markers::MarkerSet, x)
+    return scalar_at(nodes.plastic, markers, x)
+end
+
 function commit_markers!(problem::StokesProblem)
     markers = problem.markers
     markers === nothing && return nothing

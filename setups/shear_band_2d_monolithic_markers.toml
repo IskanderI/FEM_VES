@@ -1,0 +1,17 @@
+# Plastic shear band with JustPIC markers. The weak circle deforms with the flow.
+#   julia --project=. bin/fem_ves.jl setups/shear_band_2d_monolithic_markers.toml
+
+[run]
+problem = "shear_band"
+mode = "monolithic"
+dimension = 2
+n = 8
+steps = 2
+output = "output/shear_band_2d_monolithic_markers"
+verbose = true
+
+[markers]
+enabled = true
+nxcell = 2
+history = true
+rotate = true

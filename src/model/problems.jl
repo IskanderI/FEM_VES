@@ -78,6 +78,7 @@ and the bottom are no-slip.
 """
 function rotated_surface_inclusion(mesh::SurfaceLayerMesh)
     model = _model_from_grid(mesh.grid)
+    tag_surface_layers!(model, mesh)
     tag_open_top!(model)
     materials = (
         _inclusion_material(1, 1.0, Inf),

@@ -77,8 +77,6 @@ Those 3D files stay in place. New runs write to `output/`.
 - History restore lives in the driver, because DYREL commits at the end of
   each solve.
 
-## Later extensions
-
 ## Markers
 
 Eulerian `phase_at(x)` remains the default. Markers are opt-in:
@@ -94,12 +92,39 @@ stretched. Each cell keeps the same marker count. Phases are projected to
 Gauss points with the pTatin Q1 rule. After a committed step, markers move
 with RK2 of the Q2 velocity, then JustPIC rebuckets them. Marker history
 carries Maxwell or Drucker–Prager stress and Jaumann rotation.
+`commit = false` refreshes quadrature from the current markers and leaves
+their positions unchanged.
+
+Nested FEM–FEM uses one marker set on the parent unit box, in 2D and in 3D.
+Outer and inner solves share that set. Coupling iterations do not advect.
+After the interface has settled, markers move once with the composite Q2
+velocity: outer `uh` on the frame, inner `uh` in the block. The outer
+Eulerian shortcut `phase_at = _ -> 1` is dropped on a marker run, so the
+frame sees an inclusion that crosses the cut.
+
+JustRelax-inner uses that same shared set in 2D and in 3D. The marker grid is
+stretched when `ninner` is finer than the FEM spacing: outer cells keep `1/n`,
+the inner band uses `ninner` cells, and every cell still holds the same marker
+count. JustRelax `PhaseRatios` and step-start stress are rebuilt from the
+particles. The hybrid FEM inner solve stays the interface law. After the
+interface has settled, markers move once with FEM Q2 velocity on the frame
+and JustRelax staggered velocity inside.
+
+## ALE surface layers
+
+The free surface is the top of the `surface_layers` lid. The lid base is a
+flat interface at `base_y` and stays fixed. After a committed step, free-surface
+nodes move with the fluid, lid wall nodes stay on the side walls, and interior
+lid nodes are interpolated between the base and the new surface. The body
+below the lid does not move. `commit = false` leaves the mesh unchanged.
+`enable_ale!` turns this motion on. The rotated mound is unstructured, so
+JustPIC markers stay on the Cartesian path for now.
+
+## Later extensions
 
 The layout keeps mesh, physics, markers, solver, coupling, and I/O separate
 so later work can add:
 
-- nested and JustRelax-inner coupling on one shared marker set
-- ALE free-surface motion
 - MPI exchange between FEM_VES and JustRelax
 - cropping a square inclusion to a polygon when a corner sticks out of the
   model

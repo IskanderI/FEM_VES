@@ -17,6 +17,74 @@ function _write_velocity_vtk(problem, path)
     return path
 end
 
+function _marker_vtk_path(path)
+    return endswith(path, ".vtk") ? path : path * ".vtk"
+end
+
+"""
+    write_marker_vtk(markers, path)
+
+Write marker coordinates, phase, and optional stress / plastic strain as VTK
+polydata. `path` may omit the `.vtk` suffix.
+"""
+function write_marker_vtk(markers::MarkerSet{D}, path) where {D}
+    points = NTuple{D, Float64}[]
+    phases = Int[]
+    stresses = NTuple{D == 2 ? 3 : 6, Float64}[]
+    plastic = Float64[]
+    foreach_marker(markers) do ip, I, x
+        push!(points, x)
+        push!(phases, marker_phase(markers, ip, I))
+        if markers.history
+            push!(stresses, _marker_stress(markers, ip, I))
+            push!(plastic, Float64(_pget(markers.εpl, ip, I)))
+        end
+    end
+    vtk = _marker_vtk_path(path)
+    open(vtk, "w") do io
+        println(io, "# vtk DataFile Version 3.0")
+        println(io, "FEM_VES markers")
+        println(io, "ASCII")
+        println(io, "DATASET POLYDATA")
+        println(io, "POINTS ", length(points), " float")
+        for x in points
+            if D == 2
+                println(io, x[1], " ", x[2], " 0")
+            else
+                println(io, x[1], " ", x[2], " ", x[3])
+            end
+        end
+        println(io, "VERTICES ", length(points), " ", 2 * length(points))
+        for i in 0:(length(points) - 1)
+            println(io, "1 ", i)
+        end
+        println(io, "POINT_DATA ", length(points))
+        println(io, "SCALARS phase int 1")
+        println(io, "LOOKUP_TABLE default")
+        for phase in phases
+            println(io, phase)
+        end
+        if markers.history
+            println(io, "SCALARS tau_xx float 1")
+            println(io, "LOOKUP_TABLE default")
+            for τ in stresses
+                println(io, τ[1])
+            end
+            println(io, "SCALARS plastic_strain float 1")
+            println(io, "LOOKUP_TABLE default")
+            for value in plastic
+                println(io, value)
+            end
+        end
+    end
+    return vtk
+end
+
+function _write_marker_vtk(problem, path)
+    problem.markers === nothing && return nothing
+    return write_marker_vtk(problem.markers, path)
+end
+
 function _shear_cell_rows(problem)
     strains = collect(ε(problem.uh)(problem.points))
     rows = NamedTuple[]

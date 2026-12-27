@@ -78,10 +78,12 @@ end
 function _commit_step!(problem::StokesProblem)
     if problem.markers !== nothing && problem.markers.history
         commit_markers!(problem)
+        problem.ale && move_ale!(problem)
         return nothing
     end
     update_stress!(problem, problem.uh)
     problem.markers !== nothing && commit_markers!(problem)
+    problem.ale && move_ale!(problem)
     return nothing
 end
 

@@ -92,3 +92,47 @@ end
     @test crest[2] < -1.0e-4
     @test sqrt(wall[1]^2 + wall[2]^2) < 1.0e-10
 end
+
+@testset "ALE moves only the surface_layers lid" begin
+    mesh = rotated_surface_layers(; nξ = 8, nη = 4, n_out = 3)
+    @test mesh.base_y == 1.0
+    problem = rotated_surface_inclusion(mesh)
+    labels = Gridap.Geometry.get_face_labeling(problem.model)
+    @test "surface_layers" in labels.tag_to_name
+    enable_ale!(problem)
+    coords0 = collect(Gridap.Geometry.get_node_coordinates(problem.model))
+    body = [i for (i, point) in enumerate(coords0) if point[2] <= 1.0 + 1.0e-8]
+    lid = [i for (i, point) in enumerate(coords0) if point[2] > 1.0 + 1.0e-8]
+    crest0 = maximum(point[2] for point in coords0)
+    mid = argmin(i -> abs(coords0[i][1] - 0.5) + abs(coords0[i][2] - 1.05), lid)
+    solve_stokes!(problem; commit = false)
+    coords_frozen = collect(Gridap.Geometry.get_node_coordinates(problem.model))
+    @test coords_frozen == coords0
+    solve_stokes!(problem)
+    coords1 = collect(Gridap.Geometry.get_node_coordinates(problem.model))
+    @test all(coords1[i] == coords0[i] for i in body)
+    @test any(coords1[i] != coords0[i] for i in lid)
+    @test maximum(point[2] for point in coords1) < crest0
+    left = maximum(point[2] for point in coords1 if abs(point[1]) <= 1.0e-8)
+    right = maximum(point[2] for point in coords1 if abs(point[1] - 1) <= 1.0e-8)
+    @test all(abs(coords1[i][1]) <= 1.0e-8 for i in eachindex(coords0) if abs(coords0[i][1]) <= 1.0e-8)
+    @test all(abs(coords1[i][1] - 1) <= 1.0e-8 for i in eachindex(coords0) if abs(coords0[i][1] - 1) <= 1.0e-8)
+    @test left <= 1.1 + 1.0e-8
+    @test right <= 1.1 + 1.0e-8
+    @test surface_height(problem, 0.5) < crest0
+    @test coords1[mid] != coords0[mid]
+    @test coords1[mid][2] > 1.0
+    cells = Gridap.Geometry.get_cell_node_ids(problem.model)
+    for ids in cells
+        bl, br, tl, tr = coords1[Int(ids[1])], coords1[Int(ids[2])], coords1[Int(ids[3])], coords1[Int(ids[4])]
+        area = (br[1] - bl[1]) * (tr[2] - bl[2]) - (br[2] - bl[2]) * (tr[1] - bl[1]) +
+            (tr[1] - bl[1]) * (tl[2] - bl[2]) - (tr[2] - bl[2]) * (tl[1] - bl[1])
+        @test area > 0
+    end
+    crest1 = maximum(point[2] for point in coords1)
+    solve_stokes!(problem)
+    coords2 = collect(Gridap.Geometry.get_node_coordinates(problem.model))
+    @test all(coords2[i] == coords0[i] for i in body)
+    @test maximum(point[2] for point in coords2) < crest1
+    @test sample_velocity(problem, (0.5, 0.5))[2] < 0
+end

@@ -1,0 +1,17 @@
+# 3D plastic shear band with JustPIC markers. The weak sphere deforms with the flow.
+#   julia --project=. bin/fem_ves.jl setups/shear_band_3d_monolithic_markers.toml
+
+[run]
+problem = "shear_band"
+mode = "monolithic"
+dimension = 3
+n = 8
+steps = 1
+output = "output/shear_band_3d_monolithic_markers"
+verbose = true
+
+[markers]
+enabled = true
+nxcell = 2
+history = true
+rotate = true

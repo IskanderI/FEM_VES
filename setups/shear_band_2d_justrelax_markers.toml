@@ -1,0 +1,23 @@
+# Plastic shear band, FEM_VES frame and JustRelax inner square, shared markers.
+# Needs JustRelax in the same session:
+#   julia --project=environments/coupled bin/fem_ves.jl setups/shear_band_2d_justrelax_markers.toml
+
+[run]
+problem = "shear_band"
+mode = "justrelax"
+dimension = 2
+n = 8
+steps = 1
+output = "output/shear_band_2d_justrelax_markers"
+verbose = true
+
+[coupling]
+maxiter = 20
+omega = 0.5
+ninner = 8
+
+[markers]
+enabled = true
+nxcell = 2
+history = true
+rotate = true

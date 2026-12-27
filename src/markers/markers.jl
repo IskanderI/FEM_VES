@@ -33,6 +33,37 @@ function marker_vertices(model)
     return ntuple(d -> sort!(unique(Float64(point[d]) for point in coords)), D)
 end
 
+"""
+    stretched_marker_vertices(; n, ninner, box, domain)
+
+One Cartesian marker grid for a nested box. Outer segments keep the FEM
+spacing `1/n`. The inner segment uses `ninner` cells, so a finer JustRelax
+block refines the marker grid through that band. Every cell still holds the
+same marker count.
+"""
+function stretched_marker_vertices(;
+        n::Integer,
+        ninner::Integer,
+        box = (0.25, 0.75, 0.25, 0.75),
+        domain = (0.0, 1.0, 0.0, 1.0),
+    )
+    n > 0 || throw(ArgumentError("n must be positive"))
+    ninner > 0 || throw(ArgumentError("ninner must be positive"))
+    length(box) == length(domain) || throw(ArgumentError("box and domain need the same length"))
+    D = length(box) ÷ 2
+    D in (2, 3) || throw(ArgumentError("box needs two or three min/max pairs"))
+    function axis(d0, d1, b0, b1)
+        d0 < b0 < b1 < d1 || throw(ArgumentError("the inner box must lie inside the domain"))
+        nleft = max(round(Int, n * (b0 - d0) / (d1 - d0)), 1)
+        nright = max(round(Int, n * (d1 - b1) / (d1 - d0)), 1)
+        left = collect(range(d0, b0; length = nleft + 1))
+        mid = collect(range(b0, b1; length = ninner + 1))
+        right = collect(range(b1, d1; length = nright + 1))
+        return vcat(left[1:(end - 1)], mid[1:(end - 1)], right)
+    end
+    return ntuple(d -> axis(domain[2d - 1], domain[2d], box[2d - 1], box[2d]), D)
+end
+
 function _expand_centres(vertices::AbstractVector)
     centres = [(vertices[i] + vertices[i + 1]) / 2 for i in 1:(length(vertices) - 1)]
     left = centres[1] - (vertices[2] - vertices[1])

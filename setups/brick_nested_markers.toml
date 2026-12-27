@@ -1,0 +1,23 @@
+# Nested viscous brick with one shared JustPIC marker set.
+#   julia --project=. bin/fem_ves.jl setups/brick_nested_markers.toml
+
+[run]
+problem = "brick"
+mode = "nested"
+dimension = 3
+n = 4
+steps = 2
+output = "output/brick_nested_markers"
+verbose = true
+
+[coupling]
+x = [0.25, 0.75]
+y = [0.25, 0.75]
+z = [0.25, 0.75]
+maxiter = 15
+omega = 0.5
+
+[markers]
+enabled = true
+nxcell = 2
+history = false
