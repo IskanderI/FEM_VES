@@ -51,6 +51,11 @@ mutable struct StokesProblem{D, F}
     η_max::Float64
     dt_rsf::Float64
     Vp_max::Float64
+    markers
+    ratio_q
+    phase_q
+    ρ_q
+    ρ_field
 end
 
 function StokesProblem(
@@ -69,6 +74,7 @@ function StokesProblem(
         b_profiles = nothing,
         P_confining::Real = 0.0,
         viscosity_cutoff::NTuple{2, Real} = (-Inf, Inf),
+        markers = nothing,
     )
     D = num_cell_dims(model)
     trial, test = taylor_hood_spaces(
@@ -91,7 +97,7 @@ function StokesProblem(
     Ω_q, b_q, Vp_q = rsf ?
         _rate_state_fields(coords, phase_at, composites, state_init, b_profiles) :
         (nothing, nothing, nothing)
-    return StokesProblem{D, typeof(phase_at)}(
+    problem = StokesProblem{D, typeof(phase_at)}(
         model, trial, test, Ω, dΩ,
         phases,
         phase_at, float(dt), points, coords, τ, τ_rhs, τ_rhs_field,
@@ -101,7 +107,33 @@ function StokesProblem(
         Int(degree), inertia, nothing, plastic, η_q, η_field,
         rsf, composites, Ω_q, b_q, Vp_q, float(P_confining),
         float(viscosity_cutoff[1]), float(viscosity_cutoff[2]), Inf, 0.0,
+        nothing, nothing, nothing, nothing, nothing,
     )
+    markers === nothing || markers === false || _attach_markers!(problem, markers)
+    return problem
+end
+
+function _attach_markers!(problem, markers)
+    markers === true && return enable_markers!(problem)
+    if markers isa MarkerSet
+        problem.markers = markers
+        nphases = length(problem.phases)
+        problem.ratio_q, problem.phase_q, problem.ρ_q = _allocate_marker_quadrature(problem.coords, nphases)
+        if problem.η_q === nothing
+            problem.η_q, problem.η_field = _allocate_viscosity(problem.Ω, problem.coords)
+        end
+        refresh_marker_quadrature!(problem)
+        markers.history && project_marker_history!(problem)
+        return problem
+    end
+    if markers isa NamedTuple || markers isa AbstractDict
+        kwargs = markers isa AbstractDict ? (; (Symbol(k) => v for (k, v) in markers)...) : markers
+        enabled = get(kwargs, :enabled, true)
+        enabled || return problem
+        filtered = (; (k => v for (k, v) in pairs(kwargs) if k !== :enabled)...)
+        return enable_markers!(problem; filtered...)
+    end
+    throw(ArgumentError("markers must be true, a MarkerSet, or a keyword NamedTuple"))
 end
 
 function _rate_state_fields(coords, phase_at, composites, state_init, b_profiles)
@@ -213,7 +245,7 @@ function stokes_forms(problem::StokesProblem)
     dt = problem.dt
     D = num_cell_dims(problem.model)
     # A plastic step replaces this with the return-mapped viscosity α η_ve.
-    η_of = if problem.plastic || problem.rsf
+    η_of = if problem.plastic || problem.rsf || problem.markers !== nothing
         problem.η_field
     else
         CellField(Ω) do x
@@ -221,8 +253,16 @@ function stokes_forms(problem::StokesProblem)
             return effective_viscosity(phase.η, phase.G, dt)
         end
     end
-    force = CellField(Ω) do x
-        return body_force(_phase(problem, x), Val(D))
+    force = if problem.markers !== nothing
+        ρg = problem.ρ_field
+        g = problem.phases[1].g
+        CellField(Ω) do x
+            return body_force_density(ρg(x), g, Val(D))
+        end
+    else
+        CellField(Ω) do x
+            return body_force(_phase(problem, x), Val(D))
+        end
     end
     τ_rhs = problem.τ_rhs_field
     # Physical inertia ρ(v − v_old)/dt, as in the JustRelax / LaMEM momentum residual.
@@ -230,8 +270,15 @@ function stokes_forms(problem::StokesProblem)
     inv_dt = problem.inertia && isfinite(dt) && dt > 0 ? inv(dt) : 0.0
     ρ_dt = u_old = nothing
     if !iszero(inv_dt)
-        ρ_dt = CellField(Ω) do x
-            return _phase(problem, x).ρ * inv_dt
+        ρ_dt = if problem.markers !== nothing
+            ρ_field = problem.ρ_field
+            CellField(Ω) do x
+                return ρ_field(x) * inv_dt
+            end
+        else
+            CellField(Ω) do x
+                return _phase(problem, x).ρ * inv_dt
+            end
         end
         u_old = _previous_velocity(problem)
     end
@@ -264,7 +311,7 @@ function refresh_history!(problem::StokesProblem)
     for cell in eachindex(problem.τ)
         xs = problem.coords[cell]
         for q in eachindex(problem.τ[cell])
-            phase = _phase(problem, xs[q])
+            phase = _quad_phase(problem, cell, q)
             problem.τ_rhs[cell][q] = history_factor(phase.η, phase.G, dt) * problem.τ[cell][q]
         end
     end
@@ -279,7 +326,7 @@ function update_stress!(problem::StokesProblem, uh)
     for cell in eachindex(problem.τ)
         xs = problem.coords[cell]
         for q in eachindex(problem.τ[cell])
-            phase = _phase(problem, xs[q])
+            phase = _quad_phase(problem, cell, q)
             problem.τ[cell][q] = maxwell_stress(
                 strains[cell][q], problem.τ[cell][q], phase.η, phase.G, dt,
             )
@@ -296,7 +343,7 @@ function refresh_plastic!(problem::StokesProblem)
     for cell in eachindex(problem.τ)
         xs = problem.coords[cell]
         for q in eachindex(problem.τ[cell])
-            phase = _phase(problem, xs[q])
+            phase = _quad_phase(problem, cell, q)
             εq = strains === nothing ? zero(problem.τ[cell][q]) : strains[cell][q]
             pressure = pressures === nothing ? 0.0 : pressures[cell][q]
             trial = maxwell_stress(εq, problem.τ[cell][q], phase.η, phase.G, dt)
@@ -323,8 +370,8 @@ function refresh_rate_state!(problem::StokesProblem)
     for cell in eachindex(problem.τ)
         xs = problem.coords[cell]
         for q in eachindex(problem.τ[cell])
-            phase = _phase(problem, xs[q])
-            id = problem.phase_at(xs[q])
+            phase = _quad_phase(problem, cell, q)
+            id = problem.markers === nothing ? problem.phase_at(xs[q]) : problem.phase_q[cell][q]
             εq = strains === nothing ? zero(problem.τ[cell][q]) : strains[cell][q]
             dynamic = pressures === nothing ? 0.0 : pressures[cell][q]
             η_creep = _creep_viscosity(problem, id, phase, εq, problem.τ[cell][q], dynamic, cell, q)
@@ -359,8 +406,8 @@ function _store_rate_state!(problem::StokesProblem, uh)
     for cell in eachindex(problem.τ)
         xs = problem.coords[cell]
         for q in eachindex(problem.τ[cell])
-            phase = _phase(problem, xs[q])
-            id = problem.phase_at(xs[q])
+            phase = _quad_phase(problem, cell, q)
+            id = problem.markers === nothing ? problem.phase_at(xs[q]) : problem.phase_q[cell][q]
             τ_old = problem.τ[cell][q]
             trial = trial_rate(strains[cell][q], τ_old, phase.G, dt)
             η_creep = _creep_viscosity(
@@ -423,7 +470,7 @@ function _store_plastic_stress!(problem::StokesProblem, uh)
     for cell in eachindex(problem.τ)
         xs = problem.coords[cell]
         for q in eachindex(problem.τ[cell])
-            phase = _phase(problem, xs[q])
+            phase = _quad_phase(problem, cell, q)
             trial = maxwell_stress(
                 strains[cell][q], problem.τ[cell][q], phase.η, phase.G, dt,
             )

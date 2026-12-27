@@ -30,9 +30,12 @@ using Gridap.Fields
 using Gridap.Geometry
 using Gridap.Geometry: add_tag!, get_isboundary_face, get_tag_from_name, restrict
 using GeoParams
+using JustPIC
 using TOML
 using Printf
 using Statistics
+using Gridap.CellData: Interpolable
+using Gridap.CellData: KDTreeSearch
 
 include("model/materials.jl")
 include("mesh/cartesian.jl")
@@ -45,6 +48,11 @@ include("physics/maxwell.jl")
 include("physics/plasticity.jl")
 include("physics/ratestate.jl")
 include("physics/stokes.jl")
+include("markers/markers.jl")
+include("markers/project.jl")
+include("markers/advect.jl")
+include("markers/history.jl")
+include("markers/quadrature.jl")
 include("solver/petsc.jl")
 include("solver/solve.jl")
 include("coupling/nested2d.jl")
@@ -104,7 +112,21 @@ export cartesian_box,
     solve_justrelax_shear_band,
     couple_justrelax_rotated,
     couple_justrelax_brick,
-    couple_justrelax_prism
+    couple_justrelax_prism,
+    MarkerSet,
+    marker_vertices,
+    enable_markers!,
+    assign_marker_phases!,
+    project_phase_ratios!,
+    phase_ratios_at,
+    advect_markers!,
+    marker_centroid,
+    marker_count,
+    marker_cell_counts,
+    marker_phase,
+    marker_points,
+    foreach_marker,
+    commit_markers!
 
 # Filled by the optional JustRelax extension.
 justrelax_loaded() = false

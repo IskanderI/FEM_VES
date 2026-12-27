@@ -82,3 +82,11 @@ end
 function body_force(phase::PhaseProperties, ::Val{3})
     return VectorValue(0.0, 0.0, -phase.ρ * phase.g)
 end
+
+function body_force_density(ρ, g, ::Val{2})
+    return VectorValue(0.0, -ρ * g)
+end
+
+function body_force_density(ρ, g, ::Val{3})
+    return VectorValue(0.0, 0.0, -ρ * g)
+end

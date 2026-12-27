@@ -1,0 +1,16 @@
+# Sinking inclusion with JustPIC markers. Eulerian runs omit [markers].
+#   julia --project=. bin/fem_ves.jl setups/sinking_inclusion_markers.toml
+
+[run]
+problem = "sinking_inclusion"
+mode = "monolithic"
+dimension = 2
+n = 8
+steps = 4
+output = "output/sinking_inclusion_markers"
+verbose = true
+
+[markers]
+enabled = true
+nxcell = 4
+history = false

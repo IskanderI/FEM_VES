@@ -55,7 +55,7 @@ function _run_shear_band(setup, log)
     steps = setup.steps
     vtk = joinpath(setup.output, "vtk")
     if setup.mode == "monolithic"
-        problem = shear_band(; n = n, dimension = setup.dimension)
+        problem = shear_band(; n = n, dimension = setup.dimension, markers = setup_markers(setup))
         wall = 0.0
         for step in 1:steps
             wall += @elapsed solve_stokes!(problem; picard_stol = 5.0e-5, picard_maxit = 400)
@@ -263,8 +263,11 @@ function _run_prism(setup, log)
 end
 
 function _run_sinking(setup, log)
-    problem = sinking_inclusion(; n = setup.n)
-    wall = @elapsed solve_stokes!(problem)
+    problem = sinking_inclusion(; n = setup.n, markers = setup_markers(setup))
+    wall = 0.0
+    for _ in 1:setup.steps
+        wall += @elapsed solve_stokes!(problem)
+    end
     vy = sample_velocity(problem, (0.5, 0.5))[2]
     _log_line(log, @sprintf("sinking inclusion n=%d  wall %.3f s  center Vy %.6e", setup.n, wall, vy))
     _write_velocity_vtk(problem, joinpath(setup.output, "vtk", "monolithic"))

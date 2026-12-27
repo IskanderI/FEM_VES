@@ -79,10 +79,27 @@ Those 3D files stay in place. New runs write to `output/`.
 
 ## Later extensions
 
-The layout keeps mesh, physics, solver, coupling, and I/O separate so later
-work can add:
+## Markers
 
-- marker-in-cell transport
+Eulerian `phase_at(x)` remains the default. Markers are opt-in:
+
+```toml
+[markers]
+enabled = true
+nxcell = 4
+```
+
+JustPIC stores the particles on one Cartesian vertex grid. The grid may be
+stretched. Each cell keeps the same marker count. Phases are projected to
+Gauss points with the pTatin Q1 rule. After a committed step, markers move
+with RK2 of the Q2 velocity, then JustPIC rebuckets them. Marker history
+carries Maxwell or Drucker–Prager stress and Jaumann rotation.
+
+The layout keeps mesh, physics, markers, solver, coupling, and I/O separate
+so later work can add:
+
+- nested and JustRelax-inner coupling on one shared marker set
+- ALE free-surface motion
 - MPI exchange between FEM_VES and JustRelax
 - cropping a square inclusion to a polygon when a corner sticks out of the
   model

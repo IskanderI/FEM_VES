@@ -55,15 +55,16 @@ function solve_stokes!(
     _PICARD_STOL[] = float(picard_stol)
     _PICARD_MAXIT[] = Int(picard_maxit)
     try
+        problem.markers !== nothing && refresh_marker_quadrature!(problem)
         if problem.rsf
             _nonlinear!(problem, rtol, commit ? (_ -> _store_rate_state!(problem, problem.uh)) : nothing)
         elseif problem.plastic
-            _nonlinear!(problem, rtol, commit ? (_ -> update_stress!(problem, problem.uh)) : nothing)
+            _nonlinear!(problem, rtol, commit ? (_ -> _commit_step!(problem)) : nothing)
         else
             _add_time!(timer, :refresh, @elapsed refresh_history!(problem))
             _solve_linear!(problem; rtol)
             timer isa StokesTimer && (timer.linear_solves += 1)
-            commit && _add_time!(timer, :stress, @elapsed update_stress!(problem, problem.uh))
+            commit && _add_time!(timer, :stress, @elapsed _commit_step!(problem))
         end
     finally
         _ACTIVE_TIMER[] = nothing
@@ -72,6 +73,16 @@ function solve_stokes!(
     end
     problem.inertia && (problem.u_previous = problem.uh)
     return problem.uh, problem.ph
+end
+
+function _commit_step!(problem::StokesProblem)
+    if problem.markers !== nothing && problem.markers.history
+        commit_markers!(problem)
+        return nothing
+    end
+    update_stress!(problem, problem.uh)
+    problem.markers !== nothing && commit_markers!(problem)
+    return nothing
 end
 
 function _nonlinear!(problem, rtol, after!)
@@ -91,7 +102,7 @@ end
 const _η_floor = 1.0e-30
 
 function _inverse_viscosity(problem)
-    if problem.plastic || problem.rsf
+    if problem.plastic || problem.rsf || problem.markers !== nothing
         cells = [inv.(max.(ηc, _η_floor)) for ηc in problem.η_q]
         return CellField(map(QPointField, cells), problem.Ω, PhysicalDomain())
     end

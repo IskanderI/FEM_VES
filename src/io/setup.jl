@@ -33,8 +33,21 @@ function read_setup(path::AbstractString)
         verbose = Bool(get(run, "verbose", true)),
         coupling = get(raw, "coupling", Dict{String, Any}()),
         mesh = get(raw, "mesh", Dict{String, Any}()),
+        markers = get(raw, "markers", Dict{String, Any}()),
         raw,
     )
+end
+
+function setup_markers(setup)
+    markers = setup.markers
+    isempty(markers) && return nothing
+    enabled = Bool(get(markers, "enabled", false))
+    enabled || return nothing
+    kwargs = Dict{Symbol, Any}(:enabled => true)
+    haskey(markers, "nxcell") && (kwargs[:nxcell] = Int(markers["nxcell"]))
+    haskey(markers, "history") && (kwargs[:history] = Bool(markers["history"]))
+    haskey(markers, "rotate") && (kwargs[:rotate] = Bool(markers["rotate"]))
+    return (; kwargs...)
 end
 
 function _default_n(problem, dimension)

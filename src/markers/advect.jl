@@ -1,0 +1,114 @@
+# Particle advection uses the FEM_VES / analytic velocity at the marker, not
+# JustPIC staggered interpolation. JustPIC still rebuckets the moved markers.
+
+function _clamp_to_domain(markers::MarkerSet{D}, x) where {D}
+    span = maximum(last(markers.vertices[d]) - first(markers.vertices[d]) for d in 1:D)
+    pad = 1.0e-12 * max(span, 1.0)
+    return ntuple(d -> clamp(x[d], first(markers.vertices[d]) + pad, last(markers.vertices[d]) - pad), D)
+end
+
+function _as_tuple(v::NTuple{D, <:Real}) where {D}
+    return ntuple(d -> Float64(v[d]), D)
+end
+
+function _as_tuple(v::VectorValue{D}) where {D}
+    return ntuple(d -> Float64(v[d]), D)
+end
+
+function _velocity_at(velocity, x)
+    value = velocity(x)
+    return _as_tuple(value)
+end
+
+function _rk2_step(velocity, x, dt)
+    v0 = _velocity_at(velocity, x)
+    xmid = ntuple(d -> x[d] + 0.5 * dt * v0[d], length(x))
+    v1 = _velocity_at(velocity, xmid)
+    return ntuple(d -> x[d] + dt * v1[d], length(x))
+end
+
+function _rk2_step(markers::MarkerSet, velocity, x, dt)
+    v0 = _velocity_at(velocity, x)
+    xmid = _clamp_to_domain(markers, ntuple(d -> x[d] + 0.5 * dt * v0[d], length(x)))
+    v1 = _velocity_at(velocity, xmid)
+    return ntuple(d -> x[d] + dt * v1[d], length(x))
+end
+
+function _particle_args(markers::MarkerSet)
+    args = Any[markers.phases]
+    if markers.history
+        markers.τ === nothing && return Tuple(args)
+        if markers isa MarkerSet{2}
+            append!(args, (markers.τ.xx, markers.τ.yy, markers.τ.xy, markers.εpl))
+        else
+            append!(
+                args,
+                (
+                    markers.τ.xx, markers.τ.yy, markers.τ.zz,
+                    markers.τ.yz, markers.τ.xz, markers.τ.xy, markers.εpl,
+                ),
+            )
+        end
+    end
+    return Tuple(args)
+end
+
+"""
+    advect_markers!(markers, velocity, dt; inject = true)
+
+RK2-advect every live marker with `velocity(x)`, clamp to the domain, then
+rebucket with JustPIC `move_particles!`. `velocity` may return a tuple or a
+Gridap `VectorValue`.
+"""
+function advect_markers!(markers::MarkerSet{D}, velocity, dt; inject::Bool = true) where {D}
+    dt = float(dt)
+    particles = markers.particles
+    coords = particles.coords
+    index = particles.index
+    nslot = _nslots(particles)
+    for I in _physical_cells(particles)
+        cell = Tuple(I)
+        for ip in 1:nslot
+            _pget(index, ip, cell) || continue
+            x = ntuple(d -> Float64(_pget(coords[d], ip, cell)), D)
+            any(isnan, x) && continue
+            xnew = _clamp_to_domain(markers, _rk2_step(markers, velocity, x, dt))
+            for d in 1:D
+                _pset!(coords[d], xnew[d], ip, cell)
+            end
+        end
+    end
+    args = _particle_args(markers)
+    JustPIC.move_particles!(particles, args)
+    inject && JustPIC.inject_particles!(particles, args)
+    return markers
+end
+
+function _field_clamp(field)
+    trian = get_triangulation(field)
+    coords = get_node_coordinates(trian)
+    D = length(first(coords))
+    lo = ntuple(d -> minimum(point[d] for point in coords), D)
+    hi = ntuple(d -> maximum(point[d] for point in coords), D)
+    span = maximum(hi[d] - lo[d] for d in 1:D)
+    pad = 1.0e-12 * max(span, 1.0)
+    return x -> ntuple(d -> clamp(Float64(x[d]), lo[d] + pad, hi[d] - pad), D)
+end
+
+function _fe_interpolable(field)
+    nvert = length(get_node_coordinates(get_triangulation(field)))
+    nearest = min(max(nvert, 1), 32)
+    return Interpolable(field; searchmethod = KDTreeSearch(; num_nearest_vertices = nearest, tol = 1.0e-8))
+end
+
+function _fe_velocity(uh)
+    interpolable = _fe_interpolable(uh)
+    clampx = _field_clamp(uh)
+    return x -> interpolable(VectorValue(clampx(x)...))
+end
+
+function _fe_field(field)
+    interpolable = _fe_interpolable(field)
+    clampx = _field_clamp(field)
+    return x -> interpolable(VectorValue(clampx(x)...))
+end

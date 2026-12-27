@@ -42,6 +42,7 @@ exports `solve_series_τII`. That pin is machine-local; see
 ```
 src/mesh        Cartesian, rectangle, rotated, brick, prism splits
 src/physics     Maxwell, plasticity, rate-and-state, Stokes forms
+src/markers     JustPIC particles, Q1 projection, advection, history
 src/solver      PETSc Stokes solve
 src/coupling    FEM–FEM nested exchange
 src/io          TOML reader, driver, VTK helpers

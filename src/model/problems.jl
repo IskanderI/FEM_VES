@@ -27,7 +27,7 @@ end
 No-slip unit square. A circle of radius `radius` has density 2 and the
 surroundings density 1. Viscosity is 1. `G == Inf` omits elasticity.
 """
-function sinking_inclusion(; n::Integer = 16, dt = 0.25, G = Inf, radius = 0.15)
+function sinking_inclusion(; n::Integer = 16, dt = 0.25, G = Inf, radius = 0.15, markers = nothing)
     materials = (
         _inclusion_material(1, 1.0, G),
         _inclusion_material(2, 2.0, G),
@@ -37,7 +37,7 @@ function sinking_inclusion(; n::Integer = 16, dt = 0.25, G = Inf, radius = 0.15)
     udiri(x) = VectorValue(0.0, 0.0)
     # The density jump is discontinuous. A higher quadrature degree than the
     # polynomial degree of the Q2 form keeps the circle from aliasing onto one cell.
-    return StokesProblem(model, materials, phase_at, udiri; dt = dt, degree = 6)
+    return StokesProblem(model, materials, phase_at, udiri; dt = dt, degree = 6, markers = markers)
 end
 
 """
@@ -133,6 +133,7 @@ function shear_band(;
         dimension::Integer = 2,
         plastic::Bool = true,
         free_slip::Bool = true,
+        markers = nothing,
     )
     ϕ = 30.0
     C = 1.6 / cosd(ϕ)
@@ -142,11 +143,14 @@ function shear_band(;
     )
     dimension == 2 || dimension == 3 || throw(ArgumentError("shear_band dimension is 2 or 3"))
     model, phase_at, udiri = _shear_setup(Val(dimension), n)
-    free_slip || return StokesProblem(model, materials, phase_at, udiri; dt = 0.25, degree = 4)
+    free_slip || return StokesProblem(
+        model, materials, phase_at, udiri; dt = 0.25, degree = 4, markers = markers,
+    )
     tags, masks = tag_box_free_slip!(model)
     return StokesProblem(
         model, materials, phase_at, udiri;
         dt = 0.25, degree = 4, dirichlet_tags = tags, dirichlet_masks = masks,
+        markers = markers,
     )
 end
 
