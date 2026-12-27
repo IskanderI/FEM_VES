@@ -22,11 +22,15 @@ On an axis-aligned cut the plastic interface load is the consistent residual
 of the inner solve. Sampled stress is not used for that closed loop. Pressure
 is not shifted: Drucker–Prager yield uses absolute pressure.
 
+On a rotated cut that residual is applied as a nodal force on the outer
+velocity equations. Converting the residual to a continuous traction and
+assembling it on the outer cut does not recover the same nodal force.
+
 Viscous nested coupling may shift pressure onto the outer gauge. Plastic
 coupling must not.
 
 Each plastic time step restores the step-start history before every inner
-solve and commits history only after the interface traction has settled.
+solve and commits history only after the interface load has settled.
 JustRelax `solve_DYREL!` commits at the end of a solve, so the driver restores
 `τ_o`, accumulated plastic strain, and step-start `P`.
 
@@ -72,8 +76,13 @@ Those 3D files stay in place. New runs write to `output/`.
   supply a consistent residual on this closed Dirichlet box.
 - Inner 3D `tauII` correlation is weaker than `epsII`.
 - 2D n=100 still needs 60 coupling iterations after yield.
-- Inclined nested plastic coupling already failed.
-- Coupling is expensive and currently serial.
+- Inclined nested plastic coupling uses nodal-force transfer. The coarse
+  45° shear band stays close through yield; a fine production comparison is
+  still a separate run.
+- Coupling is expensive. JustRelax-inner shear-band runs can use MPI: each
+  rank owns a JustRelax subdomain, stitches the inner fields, and exchanges
+  the interface with the FEM_VES frame. `ninner - 2` must be divisible by the
+  rank count along each split axis. Viscous JustRelax modes stay serial.
 - History restore lives in the driver, because DYREL commits at the end of
   each solve.
 
@@ -90,7 +99,8 @@ nxcell = 4
 JustPIC stores the particles on one Cartesian vertex grid. The grid may be
 stretched. Each cell keeps the same marker count. Phases are projected to
 Gauss points with the pTatin Q1 rule. After a committed step, markers move
-with RK2 of the Q2 velocity, then JustPIC rebuckets them. Marker history
+with RK4 of the Q2 velocity, then JustPIC rebuckets them. RK2 remains
+available. Marker history
 carries Maxwell or Drucker–Prager stress and Jaumann rotation.
 `commit = false` refreshes quadrature from the current markers and leaves
 their positions unchanged.
@@ -118,13 +128,23 @@ nodes move with the fluid, lid wall nodes stay on the side walls, and interior
 lid nodes are interpolated between the base and the new surface. The body
 below the lid does not move. `commit = false` leaves the mesh unchanged.
 `enable_ale!` turns this motion on. The rotated mound is unstructured, so
-JustPIC markers stay on the Cartesian path for now.
+markers sit on a Cartesian background grid that covers the current top.
+Markers above the free surface are removed, and markers that reach the
+surface stay on it after the lid moves.
 
-## Later extensions
+## Cropped inclusions
 
-The layout keeps mesh, physics, markers, solver, coupling, and I/O separate
-so later work can add:
+If a corner of the rotated rectangle leaves the unit square, `rotated_split`
+clips the inclusion to the polygon of intersection. Inner cells fill that
+polygon. Outer cells fill the complement. Faces of the remaining cut stay
+`"interface"`. Inner faces that still lie on the model wall stay `"boundary"`
+and take the wall velocity. Nested cuts through the moving lid still require
+the rectangle to fit.
 
-- MPI exchange between FEM_VES and JustRelax
-- cropping a square inclusion to a polygon when a corner sticks out of the
-  model
+## MPI
+
+`mpiexec -n N julia --project=environments/coupled ...` runs the JustRelax
+inner shear band on `N` ranks. ImplicitGlobalGrid splits the inner block.
+Each rank fills its local Dirichlet data from the FEM velocity, then the
+inner velocity, stress, and history are stitched onto the global inner axes.
+The serial one-rank path is unchanged.

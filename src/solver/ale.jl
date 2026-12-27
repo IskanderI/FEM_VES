@@ -142,6 +142,7 @@ function enable_ale!(problem::StokesProblem; base_y = nothing)
     end
     problem.ale_state = _surface_columns(problem.model, ybase)
     problem.ale = true
+    problem.markers !== nothing && stick_surface_markers!(problem)
     return problem
 end
 
@@ -222,15 +223,30 @@ end
 function stick_surface_markers!(problem::StokesProblem)
     markers = problem.markers
     markers === nothing && return nothing
+    height_at = if problem.ale_state !== nothing
+        x -> surface_height(problem, x)
+    else
+        x -> mesh_surface_height(problem.model, x)
+    end
+    markers.surface = x -> height_at(x[1])
     foreach_marker(markers) do ip, I, x
-        height = surface_height(problem, x[1])
+        height = height_at(x[1])
         if x[2] >= height - 1.0e-6
             _pset!(markers.particles.coords[1], x[1], ip, I)
             _pset!(markers.particles.coords[2], height, ip, I)
         end
     end
     JustPIC.move_particles!(markers.particles, _particle_args(markers))
+    cull_markers_above_surface!(markers)
     _restore_marker_occupancy!(markers, _particle_args(markers))
+    foreach_marker(markers) do ip, I, x
+        height = height_at(x[1])
+        if x[2] >= height - 1.0e-6
+            _pset!(markers.particles.coords[2], height, ip, I)
+        end
+    end
+    JustPIC.move_particles!(markers.particles, _particle_args(markers))
+    cull_markers_above_surface!(markers)
     return markers
 end
 

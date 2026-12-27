@@ -651,7 +651,50 @@ function _commit!(cache, refill::Bool)
     return cache
 end
 
-function _numeric!(cache, stokes, mass)
+"Round a node so the same cut point is recognised on both sides of a split."
+function _nodal_key(point)
+    return (round(Float64(point[1]), digits = 10), round(Float64(point[2]), digits = 10))
+end
+
+"""
+Add stored interface reactions to the assembled Stokes right-hand side.
+
+The force is keyed by node and velocity component. Free-slip walls can leave
+only one free component at a wall node, so the component is the occurrence
+count of that node in the free velocity dofs, not the parity of the dof index.
+"""
+function _add_nodal_force!(problem, cache)
+    force = problem.nodal_force
+    force === nothing && return nothing
+    nu = num_free_dofs(problem.trial[1])
+    np = num_free_dofs(problem.trial[2])
+    coords = Gridap.FESpaces.get_free_dof_coordinates(problem.trial[1])
+    owned = _owned(nu + np)
+    seen = Dict{Tuple{Float64, Float64}, Int}()
+    lib = _petsc_lib()
+    PetscInt = lib.PetscInt
+    PetscScalar = lib.PetscScalar
+    indices = PetscInt[]
+    values = PetscScalar[]
+    for i in 1:nu
+        node = _nodal_key(coords[i])
+        component = get(seen, node, 0) + 1
+        seen[node] = component
+        i in owned || continue
+        key = (node, component)
+        haskey(force, key) || continue
+        push!(indices, PetscInt(i - 1))
+        push!(values, PetscScalar(force[key]))
+    end
+    isempty(indices) && return nothing
+    PETSc.LibPETSc.VecSetValues(
+        lib, cache.b, PetscInt(length(indices)), indices, values, PETSc.LibPETSc.ADD_VALUES,
+    )
+    PETSc.assemble!(cache.b)
+    return nothing
+end
+
+function _numeric!(cache, problem, stokes, mass)
     refill = cache.numeric
     if refill
         _arm_values!(cache.cooA)
@@ -669,14 +712,16 @@ function _numeric!(cache, stokes, mass)
     _pad!(cache.cooM)
     refill || _preallocate!(cache)
     cache.numeric = true
-    return _commit!(cache, refill)
+    _commit!(cache, refill)
+    _add_nodal_force!(problem, cache)
+    return cache
 end
 
 function _prepare!(problem, rtol)
     stokes = _stokes_cells(problem)
     mass = _mass_cells(problem)
     cache = _cache!(problem, stokes, mass, float(rtol))
-    _numeric!(cache, stokes, mass)
+    _numeric!(cache, problem, stokes, mass)
     return cache
 end
 
@@ -711,7 +756,7 @@ function _refresh_operator!(problem, cache, x)
         end
     end
     _timed(:assembly) do
-        _numeric!(cache, _stokes_cells(problem), _mass_cells(problem))
+        _numeric!(cache, problem, _stokes_cells(problem), _mass_cells(problem))
     end
     return nothing
 end

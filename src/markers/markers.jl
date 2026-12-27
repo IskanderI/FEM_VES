@@ -17,6 +17,7 @@ mutable struct MarkerSet{D}
     rotate::Bool
     ratios_node::Array{Float64}
     weight_node::Array{Float64}
+    surface
 end
 
 const _MARKER_BACKEND = JustPIC.CPU
@@ -31,6 +32,76 @@ function marker_vertices(model)
     D = num_cell_dims(model)
     coords = collect(Gridap.Geometry.get_node_coordinates(model))
     return ntuple(d -> sort!(unique(Float64(point[d]) for point in coords)), D)
+end
+
+function _unique_sorted(values; tol = 1.0e-10)
+    ordered = sort!(Float64.(collect(values)))
+    isempty(ordered) && return ordered
+    kept = Float64[ordered[1]]
+    for value in ordered[2:end]
+        value - kept[end] > tol && push!(kept, value)
+    end
+    return kept
+end
+
+"True when the mesh nodes are a tensor product of the unique axis coordinates."
+function tensor_marker_mesh(model)
+    coords = collect(Gridap.Geometry.get_node_coordinates(model))
+    verts = marker_vertices(model)
+    return length(coords) == prod(length, verts)
+end
+
+"""
+    surface_marker_vertices(model; ny = nothing)
+
+Cartesian JustPIC vertices for a mesh whose top is not a grid line. `x` keeps
+the unique mesh abscissae. `y` is uniform from the bottom to the current top,
+so every cell still holds the same marker count.
+"""
+function surface_marker_vertices(model; ny = nothing)
+    coords = collect(Gridap.Geometry.get_node_coordinates(model))
+    xs = _unique_sorted(point[1] for point in coords)
+    ymin = minimum(Float64(point[2]) for point in coords)
+    ymax = maximum(Float64(point[2]) for point in coords)
+    length(xs) >= 2 || throw(ArgumentError("surface marker grid needs at least two x vertices"))
+    ncell = ny === nothing ? max(length(xs) - 1, 8) : Int(ny)
+    ncell >= 1 || throw(ArgumentError("surface marker grid needs at least one y cell"))
+    ys = collect(range(ymin, ymax; length = ncell + 1))
+    return (xs, ys)
+end
+
+function mesh_surface_height(model, x::Real)
+    labels = Gridap.Geometry.get_face_labeling(model)
+    coords = collect(Gridap.Geometry.get_node_coordinates(model))
+    if "free_surface" in labels.tag_to_name
+        tag = Gridap.Geometry.get_tag_from_name(labels, "free_surface")
+        entities = labels.tag_to_entities[tag]
+        topo = Gridap.Geometry.get_grid_topology(model)
+        ids = Set{Int}()
+        D = num_cell_dims(model)
+        for d in 0:(D - 1)
+            faces = Gridap.Geometry.get_faces(topo, d, 0)
+            face_entity = labels.d_to_dface_to_entity[d + 1]
+            for face in 1:Gridap.Geometry.num_faces(topo, d)
+                face_entity[face] in entities || continue
+                union!(ids, Int.(faces[face]))
+            end
+        end
+        isempty(ids) || return _polyline_height(coords, ids, x)
+    end
+    return maximum(Float64(point[end]) for point in coords)
+end
+
+function _polyline_height(coords, ids, x)
+    xs = Float64[coords[i][1] for i in ids]
+    hs = Float64[coords[i][end] for i in ids]
+    order = sortperm(xs)
+    xs = xs[order]
+    hs = hs[order]
+    x = clamp(Float64(x), xs[1], xs[end])
+    i = clamp(searchsortedlast(xs, x), 1, length(xs) - 1)
+    t = xs[i + 1] == xs[i] ? 0.0 : (x - xs[i]) / (xs[i + 1] - xs[i])
+    return (1 - t) * hs[i] + t * hs[i + 1]
 end
 
 """
@@ -105,6 +176,7 @@ function MarkerSet(
         min_xcell::Integer = 0,
         history::Bool = true,
         rotate::Bool = true,
+        surface = nothing,
     ) where {D}
     verts = ntuple(d -> Float64.(collect(vertices[d])), D)
     for d in 1:D
@@ -116,7 +188,9 @@ function MarkerSet(
     layout = nxcell isa Integer ? ntuple(_ -> Int(nxcell), D) : Tuple(Int.(nxcell))
     length(layout) == D || throw(ArgumentError("nxcell needs one count per axis"))
     per_cell = prod(layout)
-    max_xcell = max(Int(max_xcell), 2 * per_cell, per_cell)
+    # Closed orbits and shear can pile markers into one cell. Two slots per
+    # initial marker is not enough: JustPIC then drops the overflow.
+    max_xcell = max(Int(max_xcell), 4 * per_cell, per_cell)
     min_xcell = min_xcell > 0 ? Int(min_xcell) : max(per_cell ÷ 2, 1)
     grid_vel = _staggered_velocity_grids(verts)
     particles = JustPIC.init_particles(
@@ -129,9 +203,46 @@ function MarkerSet(
     markers = MarkerSet{D}(
         particles, phases, τ, εpl, verts, Int(nphases), history, rotate,
         zeros(node_dims), zeros(_node_shape(verts)),
+        surface,
     )
     assign_marker_phases!(markers, phase_at)
     history && _zero_marker_history!(markers)
+    surface === nothing || cull_markers_above_surface!(markers)
+    return markers
+end
+
+function marker_above_surface(markers::MarkerSet, x)
+    markers.surface === nothing && return false
+    return Float64(x[end]) > markers.surface(x) + 1.0e-10
+end
+
+function cell_above_surface(markers::MarkerSet{D}, I) where {D}
+    markers.surface === nothing && return false
+    lo, hi = _cell_bounds(markers, I)
+    centre = ntuple(d -> 0.5 * (lo[d] + hi[d]), D)
+    return marker_above_surface(markers, centre)
+end
+
+"""
+    cull_markers_above_surface!(markers)
+
+Deactivate markers that sit above the free surface. Air cells stay empty.
+"""
+function cull_markers_above_surface!(markers::MarkerSet)
+    markers.surface === nothing && return markers
+    particles = markers.particles
+    coords, index = particles.coords, particles.index
+    nslot = _nslots(particles)
+    D = length(markers.vertices)
+    for I in _physical_cells(particles)
+        cell = Tuple(I)
+        for ip in 1:nslot
+            _pget(index, ip, cell) || continue
+            x = ntuple(d -> Float64(_pget(coords[d], ip, cell)), D)
+            marker_above_surface(markers, x) || continue
+            _pset!(index, 0.0, ip, cell)
+        end
+    end
     return markers
 end
 

@@ -59,6 +59,7 @@ mutable struct StokesProblem{D, F}
     udiri
     ale::Bool
     ale_state
+    nodal_force
 end
 
 function StokesProblem(
@@ -111,7 +112,7 @@ function StokesProblem(
         rsf, composites, Ω_q, b_q, Vp_q, float(P_confining),
         float(viscosity_cutoff[1]), float(viscosity_cutoff[2]), Inf, 0.0,
         nothing, nothing, nothing, nothing, nothing,
-        udiri, false, nothing,
+        udiri, false, nothing, nothing,
     )
     markers === nothing || markers === false || _attach_markers!(problem, markers)
     return problem
@@ -259,11 +260,8 @@ function stokes_forms(problem::StokesProblem)
         end
     end
     force = if problem.markers !== nothing
-        ρg = problem.ρ_field
         g = problem.phases[1].g
-        CellField(Ω) do x
-            return body_force_density(ρg(x), g, Val(D))
-        end
+        Operation(ρ -> body_force_density(ρ, g, Val(D)))(problem.ρ_field)
     else
         CellField(Ω) do x
             return body_force(_phase(problem, x), Val(D))
@@ -276,10 +274,7 @@ function stokes_forms(problem::StokesProblem)
     ρ_dt = u_old = nothing
     if !iszero(inv_dt)
         ρ_dt = if problem.markers !== nothing
-            ρ_field = problem.ρ_field
-            CellField(Ω) do x
-                return ρ_field(x) * inv_dt
-            end
+            Operation(ρ -> ρ * inv_dt)(problem.ρ_field)
         else
             CellField(Ω) do x
                 return _phase(problem, x).ρ * inv_dt

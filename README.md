@@ -59,9 +59,9 @@ Markers are opt-in. Nested FEM–FEM can share one JustPIC set on the unit box
 or unit cube. JustRelax-inner uses that same set, with a stretched marker
 grid when the inner block is finer. The free surface is the top of the
 `surface_layers` lid: after a committed step those layers move with the
-fluid while the lid base stays fixed. Later work can add MPI exchange between
-FEM_VES and JustRelax, and a cropped polygonal inclusion without changing this
-layout: mesh, physics, solver, coupling, and I/O stay separate.
+fluid while the lid base stays fixed. A rotated rectangle that sticks out of
+the unit square is cropped to a polygon. JustRelax-inner shear-band coupling
+can run under MPI. Mesh, physics, solver, coupling, and I/O stay separate.
 
 ## Benchmarks kept with the code
 

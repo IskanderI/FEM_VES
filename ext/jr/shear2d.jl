@@ -20,6 +20,7 @@
 
 import FEM_VES: update_stress!, rebind_dirichlet!, _consistent_interface_traction
 
+include("igg.jl")
 include(joinpath(@__DIR__, "..", "..", "compare_shear_band", "n100", "vtk_grid.jl"))
 
 const BOX = (0.25, 0.75, 0.25, 0.75)
@@ -28,7 +29,9 @@ const GHOSTS = Ref{Any}(nothing)
 
 mutable struct InnerState
     ni
+    nglobal
     grid
+    axes
     rheology
     phases
     stokes
@@ -45,18 +48,32 @@ struct TangentialGhosts
     vx_top::Vector{Float64}
     vy_left::Vector{Float64}
     vy_right::Vector{Float64}
+    igg::Any
 end
 
 function apply_box_ghosts!(Vx, Vy)
     ghosts = GHOSTS[]
     ghosts === nothing && return nothing
-    for i in axes(Vx, 1)
-        Vx[i, 1] = 2 * ghosts.vx_bottom[i] - Vx[i, 2]
-        Vx[i, end] = 2 * ghosts.vx_top[i] - Vx[i, end - 1]
+    igg = ghosts.igg
+    if owns_wall(igg, :bottom)
+        for i in axes(Vx, 1)
+            Vx[i, 1] = 2 * ghosts.vx_bottom[i] - Vx[i, 2]
+        end
     end
-    for j in axes(Vy, 2)
-        Vy[1, j] = 2 * ghosts.vy_left[j] - Vy[2, j]
-        Vy[end, j] = 2 * ghosts.vy_right[j] - Vy[end - 1, j]
+    if owns_wall(igg, :top)
+        for i in axes(Vx, 1)
+            Vx[i, end] = 2 * ghosts.vx_top[i] - Vx[i, end - 1]
+        end
+    end
+    if owns_wall(igg, :left)
+        for j in axes(Vy, 2)
+            Vy[1, j] = 2 * ghosts.vy_left[j] - Vy[2, j]
+        end
+    end
+    if owns_wall(igg, :right)
+        for j in axes(Vy, 2)
+            Vy[end, j] = 2 * ghosts.vy_right[j] - Vy[end - 1, j]
+        end
     end
     return nothing
 end
@@ -362,8 +379,8 @@ function fill_dirichlet!(inner, velocity)
     end
     mask_x = zeros(size(vx))
     mask_y = zeros(size(vy))
-    mask_x[end, :] .= 1
-    mask_y[:, end] .= 1
+    owns_wall(inner.igg, :right) && (mask_x[end, :] .= 1)
+    owns_wall(inner.igg, :top) && (mask_y[:, end] .= 1)
     vx_bottom = zeros(length(xi_vx[1]))
     vx_top = zeros(length(xi_vx[1]))
     for i in eachindex(vx_bottom)
@@ -376,7 +393,7 @@ function fill_dirichlet!(inner, velocity)
         vy_left[j] = outer_velocity(velocity, VectorValue(BOX[1], xi_vy[2][j]))[2]
         vy_right[j] = outer_velocity(velocity, VectorValue(BOX[2], xi_vy[2][j]))[2]
     end
-    GHOSTS[] = TangentialGhosts(vx_bottom, vx_top, vy_left, vy_right)
+    GHOSTS[] = TangentialGhosts(vx_bottom, vx_top, vy_left, vy_right, inner.igg)
     return vx, vy, mask_x, mask_y
 end
 
@@ -421,22 +438,29 @@ end
 function inner_fields(inner)
     stokes = inner.stokes
     grid = inner.grid
-    return (
-        Vx = Array(stokes.V.Vx),
-        Vy = Array(stokes.V.Vy),
-        P = Array(stokes.P),
-        τxx = Array(stokes.τ.xx),
-        τyy = Array(stokes.τ.yy),
-        τxx_v = Array(stokes.τ.xx_v),
-        τyy_v = Array(stokes.τ.yy_v),
-        τxy = Array(stokes.τ.xy),
-        εxx = Array(stokes.ε.xx),
-        εyy = Array(stokes.ε.yy),
-        εxy = Array(stokes.ε.xy),
+    axes = inner.axes
+    local_axes = (
         xci = collect.(grid.xci),
         xvi = collect.(grid.xvi),
         xi_vx = collect.(grid.xi_vel[1]),
         xi_vy = collect.(grid.xi_vel[2]),
+    )
+    return (
+        Vx = stitch_array(stokes.V.Vx, local_axes.xi_vx, axes.xi_vx),
+        Vy = stitch_array(stokes.V.Vy, local_axes.xi_vy, axes.xi_vy),
+        P = stitch_array(stokes.P, local_axes.xci, axes.xci),
+        τxx = stitch_array(stokes.τ.xx, local_axes.xci, axes.xci),
+        τyy = stitch_array(stokes.τ.yy, local_axes.xci, axes.xci),
+        τxx_v = stitch_array(stokes.τ.xx_v, local_axes.xvi, axes.xvi),
+        τyy_v = stitch_array(stokes.τ.yy_v, local_axes.xvi, axes.xvi),
+        τxy = stitch_array(stokes.τ.xy, local_axes.xvi, axes.xvi),
+        εxx = stitch_array(stokes.ε.xx, local_axes.xci, axes.xci),
+        εyy = stitch_array(stokes.ε.yy, local_axes.xci, axes.xci),
+        εxy = stitch_array(stokes.ε.xy, local_axes.xvi, axes.xvi),
+        xci = axes.xci,
+        xvi = axes.xvi,
+        xi_vx = axes.xi_vx,
+        xi_vy = axes.xi_vy,
     )
 end
 
@@ -506,9 +530,29 @@ function proposed_traction(field, coordinates)
     return proposed
 end
 
-function copy_jr_history!(fem, history, grid)
-    xci = collect.(grid.xci)
-    xvi = collect.(grid.xvi)
+function gather_history(inner, history)
+    jr_nprocs() <= 1 && return history
+    grid = inner.grid
+    axes = inner.axes
+    local_xci = collect.(grid.xci)
+    local_xvi = collect.(grid.xvi)
+    return (
+        τxx = stitch_array(history.τxx, local_xci, axes.xci),
+        τyy = stitch_array(history.τyy, local_xci, axes.xci),
+        τxx_v = stitch_array(history.τxx_v, local_xvi, axes.xvi),
+        τyy_v = stitch_array(history.τyy_v, local_xvi, axes.xvi),
+        τxy = stitch_array(history.τxy, local_xvi, axes.xvi),
+        τxy_c = stitch_array(history.τxy_c, local_xci, axes.xci),
+        EII_pl = stitch_array(history.EII_pl, local_xci, axes.xci),
+        EVol_pl = stitch_array(history.EVol_pl, local_xci, axes.xci),
+        P = stitch_array(history.P, local_xci, axes.xci),
+    )
+end
+
+function copy_jr_history!(fem, history, inner)
+    axes = inner.axes
+    xci = axes.xci
+    xvi = axes.xvi
     for cell in eachindex(fem.τ)
         xs = fem.coords[cell]
         for q in eachindex(xs)
@@ -532,8 +576,8 @@ function inner_dirichlet(velocity, point)
     end
 end
 
-function hybrid_traction(fem, history, grid, velocity, coordinates)
-    copy_jr_history!(fem, history, grid)
+function hybrid_traction(fem, history, inner, velocity, coordinates)
+    copy_jr_history!(fem, gather_history(inner, history), inner)
     rebind_dirichlet!(fem, point -> inner_dirichlet(velocity, point))
     solve_stokes!(fem; commit = false, picard_stol = 5.0e-5, picard_maxit = 400)
     return _consistent_interface_traction(fem, coordinates)
@@ -616,11 +660,12 @@ function velocity_error(monolithic, outer, field)
 end
 
 function make_inner(n; ninner = n ÷ 2, markers = nothing)
-    ni = (ninner, ninner)
+    nglobal = (Int(ninner), Int(ninner))
     lengths = (BOX[2] - BOX[1], BOX[4] - BOX[3])
     origin = (BOX[1], BOX[3])
-    igg = IGG(init_global_grid(ninner, ninner, 1; init_MPI = !MPI.Initialized(), quiet = true)...)
+    igg, ni = init_inner_igg(nglobal)
     grid = Geometry(ni, lengths; origin = origin)
+    axes = global_axes_2d(ninner, BOX)
     rheology = shear_rheology()
     phases = PhaseRatios(backend_JP, 2, ni)
     if markers === nothing
@@ -633,7 +678,7 @@ function make_inner(n; ninner = n ÷ 2, markers = nothing)
     args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt = DT)
     compute_viscosity!(stokes, phases, args, rheology, (-Inf, Inf))
     dyrel = DYREL(backend, stokes, rheology, phases, grid.di, DT; ϵ = 1.0e-6)
-    return InnerState(ni, grid, rheology, phases, stokes, ρg, args, dyrel, igg, nothing, nothing)
+    return InnerState(ni, nglobal, grid, axes, rheology, phases, stokes, ρg, args, dyrel, igg, nothing, nothing)
 end
 
 function close_inner!(inner)
@@ -658,10 +703,10 @@ function couple_step!(
         velocity_field = sampler(outer.uh)
         solve_inner!(inner, velocity_field)
         applied = flatten_traction(samples)
-        proposed = hybrid_traction(fem, history, inner.grid, velocity_field, coordinates)
+        proposed = hybrid_traction(fem, history, inner, velocity_field, coordinates)
         velocity = velocity_error(monolithic, outer, inner.field)
         residual = norm(proposed .- applied) / max(norm(applied), eps())
-        verbose && println(
+        verbose && jr_root() && println(
             "  step ", step, " couple ", iter,
             "  |ΔV|/|V| = ", velocity, "  traction residual = ", residual,
             "  inner P mean = ", mean(inner.field.P),
@@ -934,7 +979,7 @@ function main(;
     n % 4 == 0 || error("n must be a multiple of 4 so the cut lies on grid lines, got $n")
     out = output === nothing ? joinpath(@__DIR__, "..", "..", "output", "shear_band_2d_justrelax") : output
     vtk = joinpath(out, "vtk")
-    mkpath(vtk)
+    jr_root() && mkpath(vtk)
     logpath = joinpath(out, "jr_nested.log")
     split = rectangle_split(n; x = (BOX[1], BOX[2]), y = (BOX[3], BOX[4]))
     materials = fem_materials()
@@ -970,8 +1015,8 @@ function main(;
     fem = make_fem_inner(split; markers = shared)
     picard_stol = 5.0e-5
     picard_maxit = 400
-    result = open(logpath, "w") do log
-        try
+    log = jr_root() ? open(logpath, "w") : devnull
+    result = try
             monolithic_s = 0.0
             coupled_s = 0.0
             step_iterations = Int[]
@@ -996,9 +1041,9 @@ function main(;
                     "shear couple step %d  t=%.2f  iterations=%d  |ΔV|/|V|=%.3e",
                     step, DT * step, step_iterations[end], step_error[end],
                 )
-                println(line)
+                jr_root() && println(line)
                 println(log, line)
-                flush(stdout)
+                jr_root() && flush(stdout)
             end
             coupled = vcat(outer_rows(outer), inner_rows(inner.field, n))
             mono = NamedTuple[]
@@ -1045,38 +1090,40 @@ function main(;
                 ),
             ]
             for line in lines
-                println(line)
+                jr_root() && println(line)
                 println(log, line)
             end
-            write_outer_vtk(outer, joinpath(vtk, "jr_outer"))
-            write_inner_vtk(joinpath(vtk, "jr_inner.vtk"), inner.field)
-            write_outer_vtk(monolithic, joinpath(vtk, "jr_monolithic"))
-            write_quads(joinpath(vtk, "jr_coupled_tauII.vtk"), coupled_tau, "tauII")
-            write_quads(joinpath(vtk, "jr_coupled_epsII.vtk"), coupled_eps, "epsII")
-            write_quads(joinpath(vtk, "jr_monolithic_tauII.vtk"), fill_grid(mono, n, :tauII), "tauII")
-            write_quads(joinpath(vtk, "jr_monolithic_epsII.vtk"), fill_grid(mono, n, :epsII), "epsII")
-            open(joinpath(out, "jr_fields.csv"), "w") do io
-                println(io, "x,y,tauII,epsII")
-                for row in coupled
-                    @printf(io, "%.8f,%.8f,%.8f,%.8f\n", row.x, row.y, row.tauII, row.epsII)
+            if jr_root()
+                write_outer_vtk(outer, joinpath(vtk, "jr_outer"))
+                write_inner_vtk(joinpath(vtk, "jr_inner.vtk"), inner.field)
+                write_outer_vtk(monolithic, joinpath(vtk, "jr_monolithic"))
+                write_quads(joinpath(vtk, "jr_coupled_tauII.vtk"), coupled_tau, "tauII")
+                write_quads(joinpath(vtk, "jr_coupled_epsII.vtk"), coupled_eps, "epsII")
+                write_quads(joinpath(vtk, "jr_monolithic_tauII.vtk"), fill_grid(mono, n, :tauII), "tauII")
+                write_quads(joinpath(vtk, "jr_monolithic_epsII.vtk"), fill_grid(mono, n, :epsII), "epsII")
+                open(joinpath(out, "jr_fields.csv"), "w") do io
+                    println(io, "x,y,tauII,epsII")
+                    for row in coupled
+                        @printf(io, "%.8f,%.8f,%.8f,%.8f\n", row.x, row.y, row.tauII, row.epsII)
+                    end
                 end
+                println("wrote jr_nested VTK")
+                println(log, "wrote jr_nested VTK")
+                if shared !== nothing
+                    write_marker_vtk(shared, joinpath(vtk, "markers"))
+                    monolithic.markers !== nothing &&
+                        write_marker_vtk(monolithic.markers, joinpath(vtk, "markers_monolithic"))
+                end
+                compare_fields(n, coupled_tau, coupled_eps, log; out)
             end
-            println("wrote jr_nested VTK")
-            println(log, "wrote jr_nested VTK")
-            if shared !== nothing
-                write_marker_vtk(shared, joinpath(vtk, "markers"))
-                monolithic.markers !== nothing &&
-                    write_marker_vtk(monolithic.markers, joinpath(vtk, "markers_monolithic"))
-            end
-            compare_fields(n, coupled_tau, coupled_eps, log; out)
             return (;
                 monolithic, outer, fem, markers = shared,
                 monolithic_s, coupled_s, step_iterations, step_error,
             )
         finally
             close_inner!(inner)
+            jr_root() && close(log)
         end
-    end
     return result
 end
 

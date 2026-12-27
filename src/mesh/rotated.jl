@@ -8,7 +8,8 @@ The frame around it is eight quad blocks whose inner edges use that block's
 boundary nodes, so the cut is the same set of edges on both sides. `nξ` and
 `nη` are the element counts along the rectangle and must be even. `n_out` is
 the element count from the cut out to the wall. A side parallel to the box is
-rejected; that case is `rectangle_split`.
+rejected; that case is `rectangle_split`. If a corner of the rectangle leaves
+the unit square, the inclusion is cropped to the polygon of intersection.
 """
 struct SlabFrame
     center::VectorValue{2, Float64}
@@ -92,6 +93,7 @@ function rotated_surface_layers(;
         half_length = half_length,
         half_width = half_width,
         angle = angle,
+        crop = false,
     )
     n_body = length(cells)
     mask = [trues(n_inner); falses(n_body - n_inner)]
@@ -169,18 +171,10 @@ function tag_surface_layers!(model, lid::AbstractVector{Bool})
     return model
 end
 
-function _slab_frame(half_length, half_width, angle)
-    a = float(half_length)
-    b = float(half_width)
-    a > 0 && b > 0 || throw(ArgumentError("the rectangle half-sizes must be positive"))
-    θ = deg2rad(float(angle))
-    ex = VectorValue(cos(θ), sin(θ))
-    ey = VectorValue(-sin(θ), cos(θ))
-    frame = SlabFrame(VectorValue(0.5, 0.5), ex, ey, a, b)
-    for (ξ, η) in ((-a, -b), (a, -b), (a, b), (-a, b))
-        point = _slab_point(frame, ξ, η)
-        (0 < point[1] < 1 && 0 < point[2] < 1) ||
-            throw(ArgumentError("the rotated rectangle does not fit in the unit square"))
+function _slab_frame(half_length, half_width, angle; require_fit::Bool = true)
+    frame = _open_slab_frame(half_length, half_width, angle)
+    if require_fit && !_slab_fits(frame)
+        throw(ArgumentError("the rotated rectangle does not fit in the unit square"))
     end
     return frame
 end
@@ -407,12 +401,16 @@ function _rotated_body(;
         half_length::Real,
         half_width::Real,
         angle::Real,
+        crop::Bool = true,
     )
     iseven(nξ) && iseven(nη) ||
         throw(ArgumentError("nξ and nη must be even so each side has a midpoint node"))
     nξ > 0 && nη > 0 && n_out > 0 ||
         throw(ArgumentError("element counts must be positive"))
-    frame = _slab_frame(half_length, half_width, angle)
+    frame = _slab_frame(half_length, half_width, angle; require_fit = !crop)
+    if crop && !_slab_fits(frame)
+        return _cropped_body(; nξ, nη, n_out, frame)
+    end
     nodes = Vector{VectorValue{2, Float64}}()
     index = Dict{NTuple{2, Int}, Int}()
     cells = Vector{Vector{Int32}}()

@@ -57,7 +57,7 @@ Rate-and-state stays Eulerian: markers on a rate-and-state problem are rejected.
 function enable_markers!(
         problem::StokesProblem;
         phase_at = problem.phase_at,
-        vertices = marker_vertices(problem.model),
+        vertices = nothing,
         nxcell = 4,
         max_xcell = 0,
         min_xcell = 0,
@@ -65,9 +65,20 @@ function enable_markers!(
         rotate::Bool = true,
     )
     problem.rsf && throw(ArgumentError("rate-and-state currently stays on the Eulerian path"))
+    if vertices === nothing
+        vertices = tensor_marker_mesh(problem.model) ?
+            marker_vertices(problem.model) :
+            surface_marker_vertices(problem.model)
+    end
+    surface = nothing
+    labels = Gridap.Geometry.get_face_labeling(problem.model)
+    if "free_surface" in labels.tag_to_name
+        model = problem.model
+        surface = x -> mesh_surface_height(model, x[1])
+    end
     markers = MarkerSet(
         vertices, phase_at, length(problem.phases);
-        nxcell, max_xcell, min_xcell, history, rotate,
+        nxcell, max_xcell, min_xcell, history, rotate, surface,
     )
     problem.markers = markers
     nphases = length(problem.phases)

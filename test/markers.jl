@@ -142,7 +142,7 @@ end
     dt = 0.02
     nstep = round(Int, 1 / dt)
     for _ in 1:nstep
-        advect_markers!(markers, velocity, dt; inject = false)
+        advect_markers!(markers, velocity, dt; inject = false, method = :rk2)
     end
     after = marker_points(markers)
     # RK2 on a circular orbit is not exact, but one full turn should return
@@ -154,6 +154,31 @@ end
         err = max(err, nearest)
     end
     @test err < 0.03
+end
+
+@testset "RK4 returns closer than RK2 after one turn" begin
+    ω = 2π
+    velocity(x) = (-ω * (x[2] - 0.5), ω * (x[1] - 0.5))
+    dt = 0.02
+    nstep = round(Int, 1 / dt)
+    errors = Dict{Symbol, Float64}()
+    for method in (:rk2, :rk4)
+        markers = MarkerSet(_unit_vertices(9), _ -> 1, 1; nxcell = (2, 2), history = false)
+        before = marker_points(markers)
+        for _ in 1:nstep
+            advect_markers!(markers, velocity, dt; inject = false, method = method)
+        end
+        after = marker_points(markers)
+        err = 0.0
+        for p in before
+            0.2 < p[1] < 0.8 && 0.2 < p[2] < 0.8 || continue
+            nearest = minimum(hypot(a[1] - p[1], a[2] - p[2]) for a in after)
+            err = max(err, nearest)
+        end
+        errors[method] = err
+    end
+    @test errors[:rk4] < errors[:rk2]
+    @test errors[:rk4] < 0.01
 end
 
 @testset "rotating circle keeps its centroid and radius" begin
@@ -168,7 +193,7 @@ end
     velocity(x) = (-ω * (x[2] - 0.5), ω * (x[1] - 0.5))
     dt = 0.02
     for _ in 1:round(Int, 1 / dt)
-        advect_markers!(markers, velocity, dt; inject = false)
+        advect_markers!(markers, velocity, dt; inject = false, method = :rk2)
     end
     c1 = marker_centroid(markers, 2)
     radii1 = Float64[]

@@ -21,6 +21,7 @@ becomes available. FEM_VES itself does not require JustRelax.
 module FEM_VES
 
 using LinearAlgebra: \, norm
+using MPI
 using Gridap
 using Gridap.TensorValues: SymTensorValue
 using Gridap.Arrays
@@ -42,6 +43,7 @@ include("mesh/cartesian.jl")
 include("mesh/rectangle.jl")
 include("mesh/brick.jl")
 include("mesh/rotated.jl")
+include("mesh/polygon.jl")
 include("mesh/prism.jl")
 include("fe/spaces.jl")
 include("physics/maxwell.jl")
@@ -57,6 +59,7 @@ include("markers/nested.jl")
 include("solver/petsc.jl")
 include("solver/solve.jl")
 include("solver/ale.jl")
+include("coupling/mpi.jl")
 include("coupling/nested2d.jl")
 include("coupling/nested3d.jl")
 include("solver/hexsample.jl")
@@ -96,6 +99,7 @@ export cartesian_box,
     solve_prism_coupling,
     couple_prism_exchange,
     rotated_split,
+    clip_rectangle_to_unit_square,
     rotated_surface_layers,
     rotated_surface_inclusion,
     tag_surface_layers!,
@@ -118,6 +122,7 @@ export cartesian_box,
     couple_justrelax_prism,
     MarkerSet,
     marker_vertices,
+    surface_marker_vertices,
     stretched_marker_vertices,
     enable_markers!,
     assign_marker_phases!,
@@ -138,7 +143,12 @@ export cartesian_box,
     write_marker_vtk,
     enable_ale!,
     move_ale!,
-    surface_height
+    surface_height,
+    mpi_rank,
+    mpi_nprocs,
+    mpi_root,
+    mpi_bcast!,
+    ensure_mpi!
 
 # Filled by the optional JustRelax extension.
 justrelax_loaded() = false

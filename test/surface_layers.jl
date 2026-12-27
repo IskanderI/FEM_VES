@@ -136,3 +136,26 @@ end
     @test maximum(point[2] for point in coords2) < crest1
     @test sample_velocity(problem, (0.5, 0.5))[2] < 0
 end
+
+function surface_height_or_mesh(problem, x)
+    problem.ale_state === nothing && return FEM_VES.mesh_surface_height(problem.model, x)
+    return surface_height(problem, x)
+end
+
+@testset "ALE surface markers stick to the moving top" begin
+    mesh = rotated_surface_layers(; nξ = 8, nη = 4, n_out = 3)
+    problem = rotated_surface_inclusion(mesh)
+    enable_markers!(problem; nxcell = 2, history = false)
+    @test !FEM_VES.tensor_marker_mesh(problem.model)
+    @test problem.markers.surface !== nothing
+    @test all(x -> x[2] <= surface_height_or_mesh(problem, x[1]) + 1.0e-8, marker_points(problem.markers))
+    enable_ale!(problem)
+    before = marker_points(problem.markers)
+    solve_stokes!(problem; commit = false)
+    @test marker_points(problem.markers) == before
+    solve_stokes!(problem)
+    points = marker_points(problem.markers)
+    @test all(x -> x[2] <= surface_height(problem, x[1]) + 1.0e-8, points)
+    @test any(x -> abs(x[2] - surface_height(problem, x[1])) <= 1.0e-6, points)
+    @test marker_count(problem.markers) > 0
+end
