@@ -85,10 +85,61 @@ function rotated_surface_inclusion(mesh::SurfaceLayerMesh)
         _inclusion_material(2, 2.0, Inf),
     )
     frame = mesh.frame
-    phase_at(x) = in_slab(frame, x) ? 2 : 1
+    polygon = mesh.polygon
+    cropped = !_slab_fits(frame, mesh.box)
+    phase_at(x) = begin
+        inside = cropped ? in_convex_polygon(polygon, x) : in_slab(frame, x)
+        return inside && x[2] <= mesh.base_y + 1.0e-8 ? 2 : 1
+    end
     return StokesProblem(
         model, materials, phase_at, _ -> VectorValue(0.0, 0.0);
         dt = 1.0, degree = 4, zero_pressure_mean = false,
+    )
+end
+
+"""
+    prism_surface_inclusion(mesh::PrismSurfaceLayerMesh)
+    prism_surface_inclusion(; nξ = 8, nη = 4, n_out = 3, n_strike = 2)
+
+The rotated prism on one mesh: the cube, the inclusion, and the refined lid.
+Only the top of the uppermost layer is a free surface. The side walls, the
+strike ends, and the bottom are no-slip.
+"""
+function prism_surface_inclusion(mesh::PrismSurfaceLayerMesh)
+    model = _model_from_grid(mesh.grid)
+    tag_surface_layers!(model, mesh.region .== 3)
+    tag_open_top!(model)
+    materials = (
+        _inclusion_material(1, 1.0, Inf),
+        _inclusion_material(2, 2.0, Inf),
+    )
+    frame = mesh.frame
+    polygon = mesh.polygon
+    cropped = !_slab_fits(frame)
+    phase_at(x) = begin
+        section = _cross_section(x)
+        inside = cropped ? in_convex_polygon(polygon, section) : in_slab(frame, section)
+        strike = 0.0 < x[2] < 1.0
+        return inside && strike && x[3] <= mesh.base_z + 1.0e-8 ? 2 : 1
+    end
+    return StokesProblem(
+        model, materials, phase_at, _ -> VectorValue(0.0, 0.0, 0.0);
+        dt = 1.0, degree = 4, zero_pressure_mean = false,
+    )
+end
+
+function prism_surface_inclusion(;
+        nξ::Integer = 8,
+        nη::Integer = 4,
+        n_out::Integer = 3,
+        n_strike::Integer = 2,
+        angle::Real = 45,
+        layers::Integer = 4,
+    )
+    return prism_surface_inclusion(
+        prism_surface_layers(;
+            nξ = nξ, nη = nη, n_out = n_out, n_strike = n_strike, angle = angle, layers = layers,
+        ),
     )
 end
 

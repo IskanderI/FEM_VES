@@ -4,6 +4,26 @@ function _ensure_output(setup)
     return setup.output
 end
 
+"""
+    write_pvd(path, frames)
+
+Write a ParaView collection. `frames` is a list of `(time, file)` pairs.
+`file` is stored relative to the `.pvd` directory.
+"""
+function write_pvd(path, frames)
+    open(path, "w") do io
+        println(io, "<?xml version=\"1.0\"?>")
+        println(io, "<VTKFile type=\"Collection\" version=\"0.1\" byte_order=\"LittleEndian\">")
+        println(io, "  <Collection>")
+        for (time, file) in frames
+            println(io, "    <DataSet timestep=\"$(time)\" group=\"\" part=\"0\" file=\"$(file)\"/>")
+        end
+        println(io, "  </Collection>")
+        println(io, "</VTKFile>")
+    end
+    return path
+end
+
 function _log_line(io, line)
     println(line)
     println(io, line)
@@ -18,14 +38,17 @@ function _write_velocity_vtk(problem, path)
 end
 
 function _marker_vtk_path(path)
-    return endswith(path, ".vtk") ? path : path * ".vtk"
+    endswith(path, ".vtp") && return path
+    endswith(path, ".vtk") && return path[1:(end - 4)] * ".vtp"
+    return path * ".vtp"
 end
 
 """
     write_marker_vtk(markers, path)
 
-Write marker coordinates, phase, and optional stress / plastic strain as VTK
-polydata. `path` may omit the `.vtk` suffix.
+Write marker coordinates, phase, and optional stress / plastic strain as XML
+VTK polydata (`.vtp`). ParaView PVD collections need that XML format.
+`path` may omit the suffix, or pass `.vtk`, which is rewritten to `.vtp`.
 """
 function write_marker_vtk(markers::MarkerSet{D}, path) where {D}
     points = NTuple{D, Float64}[]
@@ -41,41 +64,57 @@ function write_marker_vtk(markers::MarkerSet{D}, path) where {D}
         end
     end
     vtk = _marker_vtk_path(path)
+    n = length(points)
     open(vtk, "w") do io
-        println(io, "# vtk DataFile Version 3.0")
-        println(io, "FEM_VES markers")
-        println(io, "ASCII")
-        println(io, "DATASET POLYDATA")
-        println(io, "POINTS ", length(points), " float")
+        println(io, "<?xml version=\"1.0\"?>")
+        println(io, "<VTKFile type=\"PolyData\" version=\"0.1\" byte_order=\"LittleEndian\">")
+        println(io, "  <PolyData>")
+        println(io, "    <Piece NumberOfPoints=\"$n\" NumberOfVerts=\"$n\" NumberOfLines=\"0\" NumberOfStrips=\"0\" NumberOfPolys=\"0\">")
+        println(io, "      <Points>")
+        println(io, "        <DataArray type=\"Float64\" NumberOfComponents=\"3\" format=\"ascii\">")
         for x in points
             if D == 2
-                println(io, x[1], " ", x[2], " 0")
+                println(io, "          ", x[1], " ", x[2], " 0")
             else
-                println(io, x[1], " ", x[2], " ", x[3])
+                println(io, "          ", x[1], " ", x[2], " ", x[3])
             end
         end
-        println(io, "VERTICES ", length(points), " ", 2 * length(points))
-        for i in 0:(length(points) - 1)
-            println(io, "1 ", i)
+        println(io, "        </DataArray>")
+        println(io, "      </Points>")
+        println(io, "      <Verts>")
+        println(io, "        <DataArray type=\"Int32\" Name=\"connectivity\" format=\"ascii\">")
+        for i in 0:(n - 1)
+            println(io, "          ", i)
         end
-        println(io, "POINT_DATA ", length(points))
-        println(io, "SCALARS phase int 1")
-        println(io, "LOOKUP_TABLE default")
+        println(io, "        </DataArray>")
+        println(io, "        <DataArray type=\"Int32\" Name=\"offsets\" format=\"ascii\">")
+        for i in 1:n
+            println(io, "          ", i)
+        end
+        println(io, "        </DataArray>")
+        println(io, "      </Verts>")
+        println(io, "      <PointData Scalars=\"phase\">")
+        println(io, "        <DataArray type=\"Int32\" Name=\"phase\" format=\"ascii\">")
         for phase in phases
-            println(io, phase)
+            println(io, "          ", phase)
         end
+        println(io, "        </DataArray>")
         if markers.history
-            println(io, "SCALARS tau_xx float 1")
-            println(io, "LOOKUP_TABLE default")
+            println(io, "        <DataArray type=\"Float64\" Name=\"tau_xx\" format=\"ascii\">")
             for τ in stresses
-                println(io, τ[1])
+                println(io, "          ", τ[1])
             end
-            println(io, "SCALARS plastic_strain float 1")
-            println(io, "LOOKUP_TABLE default")
+            println(io, "        </DataArray>")
+            println(io, "        <DataArray type=\"Float64\" Name=\"plastic_strain\" format=\"ascii\">")
             for value in plastic
-                println(io, value)
+                println(io, "          ", value)
             end
+            println(io, "        </DataArray>")
         end
+        println(io, "      </PointData>")
+        println(io, "    </Piece>")
+        println(io, "  </PolyData>")
+        println(io, "</VTKFile>")
     end
     return vtk
 end

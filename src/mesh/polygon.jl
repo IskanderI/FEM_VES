@@ -1,10 +1,13 @@
-# Crop a rotated rectangle against the unit square. The clipped inclusion is a
+# Crop a rotated rectangle against a rectangular box. The clipped inclusion is a
 # convex polygon. Inner cells fill that polygon; outer cells fill the complement.
 
-function _slab_fits(frame)
+const UNIT_BOX = (0.0, 1.0, 0.0, 1.0)
+
+function _slab_fits(frame, box = UNIT_BOX)
+    xmin, xmax, ymin, ymax = box
     for (ξ, η) in ((-frame.a, -frame.b), (frame.a, -frame.b), (frame.a, frame.b), (-frame.a, frame.b))
         point = _slab_point(frame, ξ, η)
-        (0 < point[1] < 1 && 0 < point[2] < 1) || return false
+        (xmin < point[1] < xmax && ymin < point[2] < ymax) || return false
     end
     return true
 end
@@ -20,7 +23,12 @@ function _open_slab_frame(half_length, half_width, angle)
 end
 
 function _in_closed_square(point; tol = 1.0e-12)
-    return -tol <= point[1] <= 1 + tol && -tol <= point[2] <= 1 + tol
+    return _in_closed_box(point, UNIT_BOX; tol)
+end
+
+function _in_closed_box(point, box; tol = 1.0e-12)
+    xmin, xmax, ymin, ymax = box
+    return xmin - tol <= point[1] <= xmax + tol && ymin - tol <= point[2] <= ymax + tol
 end
 
 function _clip_edge(points, inside, intersect)
@@ -53,16 +61,17 @@ function _intersect_horizontal(a, b, y)
 end
 
 """
-    clip_rectangle_to_unit_square(frame)
+    clip_rectangle_to_box(frame, box = (0, 1, 0, 1))
 
-Sutherland–Hodgman clip of the rotated rectangle against `[0, 1]²`.
+Sutherland–Hodgman clip of the rotated rectangle against `box = (xmin, xmax, ymin, ymax)`.
 """
-function clip_rectangle_to_unit_square(frame)
+function clip_rectangle_to_box(frame, box = UNIT_BOX)
+    xmin, xmax, ymin, ymax = box
     points = VectorValue{2, Float64}[_slab_point(frame, ξ, η) for (ξ, η) in ((-frame.a, -frame.b), (frame.a, -frame.b), (frame.a, frame.b), (-frame.a, frame.b))]
-    points = _clip_edge(points, p -> p[1] >= 0, (a, b) -> _intersect_vertical(a, b, 0.0))
-    points = _clip_edge(points, p -> p[1] <= 1, (a, b) -> _intersect_vertical(a, b, 1.0))
-    points = _clip_edge(points, p -> p[2] >= 0, (a, b) -> _intersect_horizontal(a, b, 0.0))
-    points = _clip_edge(points, p -> p[2] <= 1, (a, b) -> _intersect_horizontal(a, b, 1.0))
+    points = _clip_edge(points, p -> p[1] >= xmin, (a, b) -> _intersect_vertical(a, b, xmin))
+    points = _clip_edge(points, p -> p[1] <= xmax, (a, b) -> _intersect_vertical(a, b, xmax))
+    points = _clip_edge(points, p -> p[2] >= ymin, (a, b) -> _intersect_horizontal(a, b, ymin))
+    points = _clip_edge(points, p -> p[2] <= ymax, (a, b) -> _intersect_horizontal(a, b, ymax))
     length(points) >= 3 || throw(ArgumentError("the cropped inclusion is empty"))
     cleaned = VectorValue{2, Float64}[points[1]]
     for point in points[2:end]
@@ -74,6 +83,13 @@ function clip_rectangle_to_unit_square(frame)
     length(cleaned) >= 3 || throw(ArgumentError("the cropped inclusion is empty"))
     return cleaned
 end
+
+"""
+    clip_rectangle_to_unit_square(frame)
+
+Sutherland–Hodgman clip of the rotated rectangle against `[0, 1]²`.
+"""
+clip_rectangle_to_unit_square(frame) = clip_rectangle_to_box(frame, UNIT_BOX)
 
 function _polygon_centroid(vertices)
     area = 0.0
@@ -93,69 +109,79 @@ function _polygon_centroid(vertices)
     return VectorValue(cx / (6 * area), cy / (6 * area))
 end
 
-function _on_square_wall(point; tol = 1.0e-10)
-    return abs(point[1]) <= tol || abs(point[1] - 1) <= tol || abs(point[2]) <= tol || abs(point[2] - 1) <= tol
+function _on_square_wall(point; tol = 1.0e-10, box = UNIT_BOX)
+    xmin, xmax, ymin, ymax = box
+    return abs(point[1] - xmin) <= tol || abs(point[1] - xmax) <= tol ||
+        abs(point[2] - ymin) <= tol || abs(point[2] - ymax) <= tol
 end
 
-function _same_square_wall(a, b; tol = 1.0e-10)
-    abs(a[1]) <= tol && abs(b[1]) <= tol && return true
-    abs(a[1] - 1) <= tol && abs(b[1] - 1) <= tol && return true
-    abs(a[2]) <= tol && abs(b[2]) <= tol && return true
-    abs(a[2] - 1) <= tol && abs(b[2] - 1) <= tol && return true
+function _same_square_wall(a, b; tol = 1.0e-10, box = UNIT_BOX)
+    xmin, xmax, ymin, ymax = box
+    abs(a[1] - xmin) <= tol && abs(b[1] - xmin) <= tol && return true
+    abs(a[1] - xmax) <= tol && abs(b[1] - xmax) <= tol && return true
+    abs(a[2] - ymin) <= tol && abs(b[2] - ymin) <= tol && return true
+    abs(a[2] - ymax) <= tol && abs(b[2] - ymax) <= tol && return true
     return false
 end
 
-function _square_perimeter(point)
-    x = clamp(Float64(point[1]), 0.0, 1.0)
-    y = clamp(Float64(point[2]), 0.0, 1.0)
-    abs(y) <= 1.0e-10 && return x
-    abs(x - 1) <= 1.0e-10 && return 1 + y
-    abs(y - 1) <= 1.0e-10 && return 3 - x
-    abs(x) <= 1.0e-10 && return 4 - y
-    throw(ArgumentError("point $point is not on the unit-square wall"))
+function _square_perimeter(point, box = UNIT_BOX)
+    xmin, xmax, ymin, ymax = box
+    width = xmax - xmin
+    height = ymax - ymin
+    x = clamp(Float64(point[1]), xmin, xmax)
+    y = clamp(Float64(point[2]), ymin, ymax)
+    abs(y - ymin) <= 1.0e-10 && return (x - xmin) / width
+    abs(x - xmax) <= 1.0e-10 && return 1 + (y - ymin) / height
+    abs(y - ymax) <= 1.0e-10 && return 3 - (x - xmin) / width
+    abs(x - xmin) <= 1.0e-10 && return 4 - (y - ymin) / height
+    throw(ArgumentError("point $point is not on the box wall"))
 end
 
-function _square_point(s)
+function _square_point(s, box = UNIT_BOX)
+    xmin, xmax, ymin, ymax = box
+    width = xmax - xmin
+    height = ymax - ymin
     s = mod(s, 4.0)
-    s < 1 && return VectorValue(s, 0.0)
-    s < 2 && return VectorValue(1.0, s - 1)
-    s < 3 && return VectorValue(3 - s, 1.0)
-    return VectorValue(0.0, 4 - s)
+    s < 1 && return VectorValue(xmin + s * width, ymin)
+    s < 2 && return VectorValue(xmax, ymin + (s - 1) * height)
+    s < 3 && return VectorValue(xmax - (s - 2) * width, ymax)
+    return VectorValue(xmin, ymax - (s - 3) * height)
 end
 
-function _ray_hit_square(origin, direction)
+function _ray_hit_square(origin, direction, box = UNIT_BOX)
+    xmin, xmax, ymin, ymax = box
     ox, oy = Float64(origin[1]), Float64(origin[2])
     dx, dy = Float64(direction[1]), Float64(direction[2])
     best = Inf
     hit = origin
-    for (wall, denom, numer) in (
-            (0.0, dx, -ox),
-            (1.0, dx, 1 - ox),
-            (0.0, dy, -oy),
-            (1.0, dy, 1 - oy),
+    for (denom, numer) in (
+            (dx, xmin - ox),
+            (dx, xmax - ox),
+            (dy, ymin - oy),
+            (dy, ymax - oy),
         )
         abs(denom) <= 1.0e-16 && continue
         t = numer / denom
         t > 1.0e-12 || continue
         point = VectorValue(ox + t * dx, oy + t * dy)
-        _in_closed_square(point; tol = 1.0e-8) || continue
+        _in_closed_box(point, box; tol = 1.0e-8) || continue
         if t < best
             best = t
-            hit = VectorValue(clamp(point[1], 0.0, 1.0), clamp(point[2], 0.0, 1.0))
+            hit = VectorValue(clamp(point[1], xmin, xmax), clamp(point[2], ymin, ymax))
         end
     end
-    isfinite(best) || throw(ArgumentError("outward ray from $origin missed the unit square"))
+    isfinite(best) || throw(ArgumentError("outward ray from $origin missed the box"))
     return hit
 end
 
-function _wall_chain(start, stop)
-    s0 = _square_perimeter(start)
-    s1 = _square_perimeter(stop)
+function _wall_chain(start, stop, box = UNIT_BOX)
+    s0 = _square_perimeter(start, box)
+    s1 = _square_perimeter(stop, box)
     s1 < s0 && (s1 += 4)
     points = VectorValue{2, Float64}[start]
     for corner_s in (0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0)
         s0 + 1.0e-10 < corner_s < s1 - 1.0e-10 || continue
-        push!(points, _square_point(corner_s))
+        push!(points, _square_point(corner_s, box))
     end
     hypot(stop[1] - points[end][1], stop[2] - points[end][2]) > 1.0e-12 && push!(points, stop)
     return points
@@ -221,53 +247,57 @@ function _emit_convex_polygon!(cells, nodes, index, vertices, n_edge, n_rad, nam
 end
 
 function _emit_outer_chain!(cells, nodes, index, a, b, chain, n_edge, n_out, name)
-    ring = VectorValue{2, Float64}[a, b]
-    for k in (length(chain) - 1):-1:2
-        push!(ring, chain[k])
+    # Walk the cut edge a→b, then back along the box wall. Vertices that sit
+    # inside the box reach the wall along the outward ray, so those hits stay
+    # in the ring. A unit-square crop puts every cut vertex on a wall, and the
+    # same walk then reduces to the old corner chain.
+    ring = VectorValue{2, Float64}[a]
+    for point in chain
+        _same_point(point, ring[end]) || push!(ring, point)
     end
-    _same_point(chain[1], a) || push!(ring, chain[1])
-    _same_point(chain[end], b) || push!(ring, chain[end])
+    _same_point(b, ring[end]) || push!(ring, b)
     _emit_convex_polygon!(cells, nodes, index, ring, n_edge, n_out, name)
     return nothing
 end
 
-function _emit_outer_polygon!(cells, nodes, index, vertices, n_edge, n_out)
+function _emit_outer_polygon!(cells, nodes, index, vertices, n_edge, n_out; box = UNIT_BOX)
+    xmin, xmax, ymin, ymax = box
     n = length(vertices)
     hits = VectorValue{2, Float64}[]
     centre = _polygon_centroid(vertices)
     for vertex in vertices
-        if _on_square_wall(vertex)
-            push!(hits, VectorValue(clamp(Float64(vertex[1]), 0.0, 1.0), clamp(Float64(vertex[2]), 0.0, 1.0)))
+        if _on_square_wall(vertex; box)
+            push!(hits, VectorValue(clamp(Float64(vertex[1]), xmin, xmax), clamp(Float64(vertex[2]), ymin, ymax)))
         else
-            push!(hits, _ray_hit_square(vertex, vertex - centre))
+            push!(hits, _ray_hit_square(vertex, vertex - centre, box))
         end
     end
     for i in 1:n
         a = vertices[i]
         b = vertices[mod1(i + 1, n)]
-        wall_a = _on_square_wall(a)
-        wall_b = _on_square_wall(b)
-        _same_square_wall(a, b) && continue
+        wall_a = _on_square_wall(a; box)
+        wall_b = _on_square_wall(b; box)
+        _same_square_wall(a, b; box) && continue
         if !wall_a && !wall_b
-            chain = _wall_chain(hits[i], hits[mod1(i + 1, n)])
+            chain = _wall_chain(hits[i], hits[mod1(i + 1, n)], box)
             _emit_outer_chain!(cells, nodes, index, a, b, chain, n_edge, n_out, "outer edge $i")
         elseif wall_a && wall_b
-            # The edge cuts a square corner. The outer piece is that corner.
-            chain = _wall_chain(a, b)
+            # The edge cuts a box corner. The outer piece is that corner.
+            chain = _wall_chain(a, b, box)
             _emit_outer_chain!(cells, nodes, index, a, b, chain, n_edge, n_out, "outer edge $i")
         elseif wall_b
-            chain = _wall_chain(hits[i], b)
+            chain = _wall_chain(hits[i], b, box)
             _emit_outer_chain!(cells, nodes, index, a, b, chain, n_edge, n_out, "outer edge $i")
         else
-            chain = _wall_chain(a, hits[mod1(i + 1, n)])
+            chain = _wall_chain(a, hits[mod1(i + 1, n)], box)
             _emit_outer_chain!(cells, nodes, index, a, b, chain, n_edge, n_out, "outer edge $i")
         end
     end
     return nothing
 end
 
-function _cropped_body(; nξ, nη, n_out, frame)
-    vertices = clip_rectangle_to_unit_square(frame)
+function _cropped_body(; nξ, nη, n_out, frame, box = UNIT_BOX)
+    vertices = clip_rectangle_to_box(frame, box)
     # One count on every spider side, including the shared cut, so inner and
     # outer nodes weld. `n_out` still sets a floor on that count.
     n_half = max(Int(nξ) ÷ 2, Int(nη) ÷ 2, Int(n_out), 2)
@@ -276,7 +306,75 @@ function _cropped_body(; nξ, nη, n_out, frame)
     cells = Vector{Vector{Int32}}()
     _emit_spider_polygon!(cells, nodes, index, vertices, n_half, n_half)
     n_inner = length(cells)
-    _emit_outer_polygon!(cells, nodes, index, vertices, n_half, n_half)
+    _emit_outer_polygon!(cells, nodes, index, vertices, n_half, n_half; box)
     n_inner < length(cells) || throw(ArgumentError("the cropped inclusion leaves no outer frame"))
     return nodes, index, cells, n_inner, frame
+end
+
+function _ccw_polygon(vertices)
+    ring = _clean_ring(vertices)
+    length(ring) >= 3 || throw(ArgumentError("the cropped inclusion is empty"))
+    _ring_area(ring) < 0 && reverse!(ring)
+    return ring
+end
+
+"True when `point` lies in the closed convex polygon."
+function in_convex_polygon(vertices, point; tol = 1.0e-10)
+    ring = _ccw_polygon(vertices)
+    n = length(ring)
+    for i in 1:n
+        a = ring[i]
+        b = ring[mod1(i + 1, n)]
+        cross = (b[1] - a[1]) * (point[2] - a[2]) - (b[2] - a[2]) * (point[1] - a[1])
+        cross < -tol && return false
+    end
+    return true
+end
+
+function _distance_to_segment(point, a, b)
+    abx = Float64(b[1] - a[1])
+    aby = Float64(b[2] - a[2])
+    span = abx * abx + aby * aby
+    span <= eps() && return hypot(Float64(point[1] - a[1]), Float64(point[2] - a[2]))
+    t = ((Float64(point[1]) - a[1]) * abx + (Float64(point[2]) - a[2]) * aby) / span
+    t = clamp(t, 0.0, 1.0)
+    return hypot(Float64(point[1]) - (a[1] + t * abx), Float64(point[2]) - (a[2] + t * aby))
+end
+
+"True when `point` lies on an edge of the polygon."
+function on_polygon_boundary(vertices, point; tol = 1.0e-8)
+    ring = _ccw_polygon(vertices)
+    n = length(ring)
+    for i in 1:n
+        _distance_to_segment(point, ring[i], ring[mod1(i + 1, n)]) <= tol && return true
+    end
+    return false
+end
+
+"Outward unit normal of the polygon edge nearest `point`."
+function polygon_normal(vertices, point)
+    ring = _ccw_polygon(vertices)
+    n = length(ring)
+    best = 1
+    best_distance = Inf
+    for i in 1:n
+        distance = _distance_to_segment(point, ring[i], ring[mod1(i + 1, n)])
+        if distance < best_distance
+            best_distance = distance
+            best = i
+        end
+    end
+    a = ring[best]
+    b = ring[mod1(best + 1, n)]
+    normal = VectorValue(b[2] - a[2], a[1] - b[1])
+    length_n = hypot(Float64(normal[1]), Float64(normal[2]))
+    length_n > eps() || throw(ArgumentError("the cropped inclusion has a zero-length edge"))
+    return normal / length_n
+end
+
+"Walls that keep a Dirichlet velocity when the body carries a free-surface lid."
+function on_surface_wall(point; tol = 1.0e-8, box = UNIT_BOX)
+    xmin, xmax, ymin, _ = box
+    x, y = Float64(point[1]), Float64(point[2])
+    return abs(x - xmin) <= tol || abs(x - xmax) <= tol || abs(y - ymin) <= tol
 end

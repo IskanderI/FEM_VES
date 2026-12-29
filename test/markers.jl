@@ -350,8 +350,9 @@ end
         path = write_marker_vtk(problem.markers, joinpath(dir, "markers"))
         @test isfile(path)
         text = read(path, String)
-        @test occursin("DATASET POLYDATA", text)
-        @test occursin("SCALARS phase", text)
+        @test endswith(path, ".vtp")
+        @test occursin("PolyData", text)
+        @test occursin("Name=\"phase\"", text)
     end
 end
 

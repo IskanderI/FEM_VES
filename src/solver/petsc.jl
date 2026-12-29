@@ -653,7 +653,7 @@ end
 
 "Round a node so the same cut point is recognised on both sides of a split."
 function _nodal_key(point)
-    return (round(Float64(point[1]), digits = 10), round(Float64(point[2]), digits = 10))
+    return ntuple(d -> round(Float64(point[d]), digits = 10), length(point))
 end
 
 """
@@ -670,7 +670,7 @@ function _add_nodal_force!(problem, cache)
     np = num_free_dofs(problem.trial[2])
     coords = Gridap.FESpaces.get_free_dof_coordinates(problem.trial[1])
     owned = _owned(nu + np)
-    seen = Dict{Tuple{Float64, Float64}, Int}()
+    seen = Dict()
     lib = _petsc_lib()
     PetscInt = lib.PetscInt
     PetscScalar = lib.PetscScalar

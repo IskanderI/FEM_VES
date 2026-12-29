@@ -187,13 +187,21 @@ function _sample_interpolable(interpolable, clampx, x)
 end
 
 function _fe_velocity(uh)
-    interpolable = _fe_interpolable(uh)
     clampx = _field_clamp(uh)
+    if _quad_cacheable(uh)
+        cache = QuadFieldCache(uh)
+        return x -> quad_sample(cache, clampx(x))
+    end
+    interpolable = _fe_interpolable(uh)
     return x -> _sample_interpolable(interpolable, clampx, x)
 end
 
 function _fe_field(field)
-    interpolable = _fe_interpolable(field)
     clampx = _field_clamp(field)
+    if _quad_cacheable(field)
+        cache = QuadFieldCache(field)
+        return x -> quad_sample(cache, clampx(x))
+    end
+    interpolable = _fe_interpolable(field)
     return x -> _sample_interpolable(interpolable, clampx, x)
 end

@@ -59,11 +59,13 @@ include("markers/nested.jl")
 include("solver/petsc.jl")
 include("solver/solve.jl")
 include("solver/ale.jl")
+include("solver/quadsample.jl")
 include("coupling/mpi.jl")
 include("coupling/nested2d.jl")
 include("coupling/nested3d.jl")
 include("solver/hexsample.jl")
 include("coupling/prism.jl")
+include("coupling/surface_prism.jl")
 include("coupling/shear3d.jl")
 include("model/problems.jl")
 include("io/setup.jl")
@@ -96,12 +98,19 @@ export cartesian_box,
     solve_brick_coupling,
     couple_brick_exchange,
     prism_split,
+    prism_surface_layers,
+    prism_surface_split,
+    prism_surface_inclusion,
+    solve_prism_surface_coupling,
     solve_prism_coupling,
     couple_prism_exchange,
     rotated_split,
     clip_rectangle_to_unit_square,
     rotated_surface_layers,
+    rotated_surface_split,
     rotated_surface_inclusion,
+    solve_rotated_surface_coupling,
+    in_convex_polygon,
     tag_surface_layers!,
     tag_free_surface!,
     rotated_inclusion,
@@ -118,6 +127,8 @@ export cartesian_box,
     justrelax_loaded,
     solve_justrelax_shear_band,
     couple_justrelax_rotated,
+    couple_justrelax_surface,
+    run_justrelax_surface_ball,
     couple_justrelax_brick,
     couple_justrelax_prism,
     MarkerSet,
@@ -141,6 +152,7 @@ export cartesian_box,
     marker_stress_at,
     marker_plastic_at,
     write_marker_vtk,
+    write_pvd,
     enable_ale!,
     move_ale!,
     surface_height,
@@ -156,6 +168,12 @@ function solve_justrelax_shear_band(; kwargs...)
     error("JustRelax coupling needs `using JustRelax` in the same session")
 end
 function couple_justrelax_rotated(; kwargs...)
+    error("JustRelax coupling needs `using JustRelax` in the same session")
+end
+function couple_justrelax_surface(; kwargs...)
+    error("JustRelax coupling needs `using JustRelax` in the same session")
+end
+function run_justrelax_surface_ball(; kwargs...)
     error("JustRelax coupling needs `using JustRelax` in the same session")
 end
 function couple_justrelax_brick(; kwargs...)

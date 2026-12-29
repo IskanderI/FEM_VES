@@ -6,6 +6,7 @@
     @test setup.n == 16
     @test !justrelax_loaded()
     @test_throws ErrorException solve_justrelax_shear_band(; n = 8, steps = 1)
+    @test_throws ErrorException couple_justrelax_surface(; nξ = 4, nη = 2, n_out = 2, layers = 2)
 end
 
 @testset "setup shear band monolithic" begin

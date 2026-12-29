@@ -12,9 +12,10 @@ FEM_VES can run the same model three ways.
 The driver is `bin/fem_ves.jl`. The setup file chooses the problem and the
 mode. Library entry points stay available: `solve_stokes!`,
 `solve_rectangle_coupling`, `solve_shear_band_coupling`,
-`solve_brick_coupling`, `couple_rotated_exchange`, and the JustRelax wrappers
+`solve_brick_coupling`, `solve_rotated_surface_coupling`,
+`solve_prism_surface_coupling`, `couple_rotated_exchange`, and the JustRelax wrappers
 `solve_justrelax_shear_band`, `couple_justrelax_rotated`,
-`couple_justrelax_brick`, `couple_justrelax_prism`.
+`couple_justrelax_surface`, `couple_justrelax_brick`, `couple_justrelax_prism`.
 
 ## Exchange
 
@@ -76,9 +77,13 @@ Those 3D files stay in place. New runs write to `output/`.
   supply a consistent residual on this closed Dirichlet box.
 - Inner 3D `tauII` correlation is weaker than `epsII`.
 - 2D n=100 still needs 60 coupling iterations after yield.
-- Inclined nested plastic coupling uses nodal-force transfer. The coarse
-  45° shear band stays close through yield; a fine production comparison is
-  still a separate run.
+- Inclined nested plastic coupling uses nodal-force transfer. After yield the
+  step keeps a solved velocity start even if the inner pressure span grows.
+  The previous interface force is used only when that start fails to solve.
+  The coarse 45° band stays close through yield. The n=50 comparison finishes:
+  through step 7 `|ΔV|/|V|` stays near `4e-4`, then it grows to `1.9e-2` at
+  step 10. VTK: `output/inclined_n50_nodal_force/vtk/`. This is left open in
+  `docs/unfinished.md`.
 - Coupling is expensive. JustRelax-inner shear-band runs can use MPI: each
   rank owns a JustRelax subdomain, stitches the inner fields, and exchanges
   the interface with the FEM_VES frame. `ninner - 2` must be divisible by the
@@ -88,7 +93,8 @@ Those 3D files stay in place. New runs write to `output/`.
 
 ## Markers
 
-Eulerian `phase_at(x)` remains the default. Markers are opt-in:
+Eulerian `phase_at(x)` remains the default. Markers are opt-in. Rate-and-state
+stays Eulerian: markers are not moved during the coseismic phase.
 
 ```toml
 [markers]
@@ -138,8 +144,37 @@ If a corner of the rotated rectangle leaves the unit square, `rotated_split`
 clips the inclusion to the polygon of intersection. Inner cells fill that
 polygon. Outer cells fill the complement. Faces of the remaining cut stay
 `"interface"`. Inner faces that still lie on the model wall stay `"boundary"`
-and take the wall velocity. Nested cuts through the moving lid still require
-the rectangle to fit.
+and take the wall velocity.
+
+`rotated_surface_layers` uses the same crop when the rectangle would enter
+the lid. The body box defaults to the unit square. `xmin`, `xmax`, and
+`ymin` can widen and deepen that box so only the top of the inclusion is
+cropped. The inner block stops at the lid base. The moving layers stay in
+the outer FEM mesh. The cropped top on that base is part of the cut.
+`solve_rotated_surface_coupling` exchanges a nodal force on that cut. The
+inner pressure is shifted by the mean cut pressure, and the outer cut
+velocity is corrected so the inner Dirichlet data have zero net flux.
+
+`prism_surface_layers` extrudes that mesh along strike. The same crop keeps
+the prism below the lid base. `solve_prism_surface_coupling` uses the same
+nodal-force exchange.
+
+`couple_justrelax_surface` puts JustRelax in that 2D inner block. An
+uncropped rectangle keeps the slab JustRelax grid. A cropped polygon uses a
+Cartesian JustRelax grid on the polygon box; nodes outside the polygon stay
+Dirichlet and take the outer FEM velocity. The outer load is still the
+shifted nodal force of a FEM inner solve on the same cut. `ninner` sets the
+JustRelax grid. On the coarse cropped mesh the Cartesian 8×8 inner solve
+leaves `|ΔV|/|V|` near `0.08`; `ninner = 16` brings that error near `0.03`.
+`run_justrelax_surface_ball` time-steps a slightly denser marker ball through
+that cropped block while the ten lid layers move as a free surface. The
+default box is wider and deeper than the unit square, so only the top of the
+inclined inclusion is cropped. Each step writes outer and inner VTU with
+density, writes markers as `.vtp`, and updates `outer.pvd`, `inner.pvd`, and
+`markers.pvd` for ParaView playback.
+`dimension = 3` runs the same JustRelax lid exchange on the extruded prism.
+DYREL now holds 3D Dirichlet velocity nodes, so the Cartesian prism grid can
+keep nodes outside the polygon fixed.
 
 ## MPI
 

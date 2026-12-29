@@ -49,8 +49,10 @@ module Viscous2D
     using FEM_VES
     using Gridap
     import Gridap.CellData: Interpolable, KDTreeSearch
+    using LinearAlgebra: norm
     using Printf
     include("jr/viscous2d.jl")
+    include("jr/viscous_surface2d.jl")
 end
 
 module Shear3D
@@ -108,6 +110,7 @@ module Prism3D
     using Statistics
     include("jr/viscous_brick.jl")
     include("jr/viscous_prism.jl")
+    include("jr/viscous_surface3d.jl")
 end
 
 function JustRelax.JustRelax2D.flow_bcs!(
@@ -147,6 +150,16 @@ end
 
 function FEM_VES.couple_justrelax_rotated(; kwargs...)
     return Viscous2D.couple_justrelax_rotated_2d(; kwargs...)
+end
+
+function FEM_VES.couple_justrelax_surface(; dimension = 2, kwargs...)
+    dimension == 2 && return Viscous2D.couple_justrelax_surface_2d(; kwargs...)
+    dimension == 3 && return Prism3D.couple_justrelax_surface_3d(; kwargs...)
+    throw(ArgumentError("JustRelax surface coupling dimension is 2 or 3"))
+end
+
+function FEM_VES.run_justrelax_surface_ball(; kwargs...)
+    return Viscous2D.run_justrelax_surface_ball_2d(; kwargs...)
 end
 
 function FEM_VES.couple_justrelax_brick(; kwargs...)

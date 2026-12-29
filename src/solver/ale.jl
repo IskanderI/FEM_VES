@@ -2,7 +2,7 @@
 # Free-surface nodes move with the fluid, lid wall nodes stay on the side
 # walls and may slide vertically, and interior lid nodes are interpolated
 # between the fixed base and the new surface. The body below the lid stays
-# put. Nested cuts stay later.
+# put.
 
 using Gridap.Geometry: UnstructuredGrid, UnstructuredGridTopology,
     UnstructuredDiscreteModel, get_grid, get_grid_topology,
@@ -146,15 +146,22 @@ function enable_ale!(problem::StokesProblem; base_y = nothing)
     return problem
 end
 
-function _surface_velocity(velocity, surface)
+function _surface_velocity(sample, surface, xmin, xmax)
     try
-        return velocity(surface)
+        return sample(surface)
     catch
-        x = Float64(surface[1])
-        y = Float64(surface[2])
-        dx = x <= 1.0e-8 ? 1.0e-8 : x >= 1.0 - 1.0e-8 ? -1.0e-8 : 0.0
-        return velocity(VectorValue(x + dx, y - 1.0e-8))
     end
+    x = Float64(surface[1])
+    y = Float64(surface[2])
+    dx = x <= xmin + 1.0e-8 ? 1.0e-8 : x >= xmax - 1.0e-8 ? -1.0e-8 : 0.0
+    for δ in (1.0e-8, 1.0e-6, 1.0e-5, 1.0e-4, 5.0e-4)
+        trial = VectorValue(clamp(x + dx, xmin, xmax), y - δ)
+        try
+            return sample(trial)
+        catch
+        end
+    end
+    return sample(surface)
 end
 
 function _rebuild_ale_spaces!(problem::StokesProblem)
@@ -182,12 +189,21 @@ Piecewise-linear height of the current free surface at horizontal coordinate `x`
 function surface_height(problem::StokesProblem, x::Real)
     state = problem.ale_state
     state === nothing && throw(ArgumentError("ALE is not enabled on this problem"))
+    xs, hs = _surface_polyline(problem)
+    return _height_on_polyline(xs, hs, x)
+end
+
+function _surface_polyline(problem::StokesProblem)
+    state = problem.ale_state
+    state === nothing && throw(ArgumentError("ALE is not enabled on this problem"))
     coords = collect(get_node_coordinates(get_grid(problem.model)))
     xs = Float64[coords[column[end]][1] for column in state.columns]
     hs = Float64[coords[column[end]][2] for column in state.columns]
     order = sortperm(xs)
-    xs = xs[order]
-    hs = hs[order]
+    return xs[order], hs[order]
+end
+
+function _height_on_polyline(xs, hs, x)
     x = clamp(Float64(x), xs[1], xs[end])
     i = clamp(searchsortedlast(xs, x), 1, length(xs) - 1)
     t = xs[i + 1] == xs[i] ? 0.0 : (x - xs[i]) / (xs[i + 1] - xs[i])
@@ -220,7 +236,7 @@ function _remap_eulerian_history!(problem::StokesProblem, old_coords, old_τ)
     return problem
 end
 
-function stick_surface_markers!(problem::StokesProblem)
+function stick_surface_markers!(problem::StokesProblem; previous_height = nothing)
     markers = problem.markers
     markers === nothing && return nothing
     height_at = if problem.ale_state !== nothing
@@ -229,26 +245,57 @@ function stick_surface_markers!(problem::StokesProblem)
         x -> mesh_surface_height(problem.model, x)
     end
     markers.surface = x -> height_at(x[1])
-    foreach_marker(markers) do ip, I, x
-        height = height_at(x[1])
-        if x[2] >= height - 1.0e-6
-            _pset!(markers.particles.coords[1], x[1], ip, I)
-            _pset!(markers.particles.coords[2], height, ip, I)
-        end
-    end
+    _snap_surface_markers!(markers, height_at, previous_height)
     JustPIC.move_particles!(markers.particles, _particle_args(markers))
     cull_markers_above_surface!(markers)
     _restore_marker_occupancy!(markers, _particle_args(markers))
-    foreach_marker(markers) do ip, I, x
-        height = height_at(x[1])
-        if x[2] >= height - 1.0e-6
-            _pset!(markers.particles.coords[2], height, ip, I)
-        end
-    end
+    _place_surface_markers!(markers, height_at)
+    _snap_surface_markers!(markers, height_at, nothing)
     JustPIC.move_particles!(markers.particles, _particle_args(markers))
     cull_markers_above_surface!(markers)
     return markers
 end
+
+function _on_surface_band(y, height)
+    return y >= height - 1.0e-6
+end
+
+function _snap_surface_markers!(markers, height_at, previous_height)
+    foreach_marker(markers) do ip, I, x
+        height = height_at(x[1])
+        on_surface = _on_surface_band(x[2], height)
+        if previous_height !== nothing
+            on_surface |= _on_surface_band(x[2], previous_height(x[1]))
+        end
+        on_surface || return
+        _pset!(markers.particles.coords[1], x[1], ip, I)
+        _pset!(markers.particles.coords[2], height, ip, I)
+    end
+    return markers
+end
+
+"Keep one marker on the free surface in each marker-grid column."
+function _place_surface_markers!(markers::MarkerSet{2}, height_at)
+    xs = markers.vertices[1]
+    ys = markers.vertices[2]
+    cell_h = maximum(ys[i + 1] - ys[i] for i in 1:(length(ys) - 1))
+    best = Dict{Int, Tuple{Int, Any, Float64, Float64}}()
+    foreach_marker(markers) do ip, I, x
+        height_at(x[1]) + 1.0e-10 >= x[2] || return
+        column = clamp(searchsortedlast(xs, x[1]), 1, length(xs) - 1)
+        if !haskey(best, column) || x[2] > best[column][4]
+            best[column] = (ip, I, x[1], x[2])
+        end
+    end
+    for (_, (ip, I, x, y)) in best
+        height = height_at(x)
+        height - y <= cell_h + 1.0e-8 || continue
+        _pset!(markers.particles.coords[2], height, ip, I)
+    end
+    return markers
+end
+
+_place_surface_markers!(markers::MarkerSet, height_at) = markers
 
 """
     move_ale!(problem)
@@ -263,14 +310,13 @@ function move_ale!(problem::StokesProblem)
     state === nothing && throw(ArgumentError("ALE is enabled but surface_layers columns are missing"))
     grid = get_grid(problem.model)
     coords = collect(get_node_coordinates(grid))
-    velocity = Interpolable(
-        problem.uh; searchmethod = KDTreeSearch(; num_nearest_vertices = 8, tol = 1.0e-8),
-    )
+    cache = QuadFieldCache(problem.uh)
+    sample = point -> quad_sample(cache, point)
     new_coords = copy(coords)
     for (c, ids) in enumerate(state.columns)
         base = coords[ids[1]]
         surface = coords[ids[end]]
-        value = _surface_velocity(velocity, surface)
+        value = _surface_velocity(sample, surface, state.xmin, state.xmax)
         xnew = state.wall[c] ? Float64(surface[1]) : Float64(surface[1]) + problem.dt * Float64(value[1])
         ynew = Float64(surface[2]) + problem.dt * Float64(value[2])
         ynew = max(ynew, state.base_y + 1.0e-6)
@@ -286,20 +332,26 @@ function move_ale!(problem::StokesProblem)
         end
         new_coords[ids[1]] = base
     end
+    previous_xs, previous_hs = _surface_polyline(problem)
+    previous_height = x -> _height_on_polyline(previous_xs, previous_hs, x)
     old_coords = problem.coords
     old_τ = [copy(cell) for cell in problem.τ]
     new_grid = UnstructuredGrid(
         new_coords, get_cell_node_ids(grid), get_reffes(grid),
         get_cell_type(grid), OrientationStyle(grid),
     )
+    # Keep the existing topology and labels. Rebuilding the topology from the
+    # moved grid can reorder faces, and the old labels then tag the wrong edges.
+    topology = get_grid_topology(problem.model)
+    topology isa UnstructuredGridTopology || (topology = UnstructuredGridTopology(new_grid))
     problem.model = UnstructuredDiscreteModel(
-        new_grid, UnstructuredGridTopology(new_grid), get_face_labeling(problem.model),
+        new_grid, topology, get_face_labeling(problem.model),
     )
     _rebuild_ale_spaces!(problem)
     if problem.markers === nothing
         _remap_eulerian_history!(problem, old_coords, old_τ)
     else
-        stick_surface_markers!(problem)
+        stick_surface_markers!(problem; previous_height)
         project_phase_ratios!(problem.markers)
         refresh_marker_quadrature!(problem)
         problem.markers.history && project_marker_history!(problem)

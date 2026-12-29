@@ -52,18 +52,30 @@ function tensor_marker_mesh(model)
 end
 
 """
-    surface_marker_vertices(model; ny = nothing)
+    surface_marker_vertices(model; ny = nothing, nx = nothing)
 
-Cartesian JustPIC vertices for a mesh whose top is not a grid line. `x` keeps
-the unique mesh abscissae. `y` is uniform from the bottom to the current top,
-so every cell still holds the same marker count.
+Cartesian JustPIC vertices for a mesh whose top is not a grid line. A
+column-aligned abscissa list is kept when it matches the mesh resolution.
+A spider mesh has nearly one unique `x` per node, so those abscissae would
+make a quadratic marker grid; in that case `x` is uniform across the model
+width. `y` is uniform from the bottom to the current top, so every cell
+still holds the same marker count.
 """
-function surface_marker_vertices(model; ny = nothing)
+function surface_marker_vertices(model; ny = nothing, nx = nothing)
     coords = collect(Gridap.Geometry.get_node_coordinates(model))
-    xs = _unique_sorted(point[1] for point in coords)
+    xs_mesh = _unique_sorted(point[1] for point in coords)
+    length(xs_mesh) >= 2 || throw(ArgumentError("surface marker grid needs at least two x vertices"))
     ymin = minimum(Float64(point[2]) for point in coords)
     ymax = maximum(Float64(point[2]) for point in coords)
-    length(xs) >= 2 || throw(ArgumentError("surface marker grid needs at least two x vertices"))
+    n_ref = max(round(Int, sqrt(length(coords))), 8)
+    xs = if nx !== nothing
+        Int(nx) >= 1 || throw(ArgumentError("surface marker grid needs at least one x cell"))
+        collect(range(xs_mesh[1], xs_mesh[end]; length = Int(nx) + 1))
+    elseif length(xs_mesh) <= 2 * n_ref
+        xs_mesh
+    else
+        collect(range(xs_mesh[1], xs_mesh[end]; length = n_ref + 1))
+    end
     ncell = ny === nothing ? max(length(xs) - 1, 8) : Int(ny)
     ncell >= 1 || throw(ArgumentError("surface marker grid needs at least one y cell"))
     ys = collect(range(ymin, ymax; length = ncell + 1))
@@ -185,6 +197,9 @@ function MarkerSet(
     end
     ncell = prod(length(verts[d]) - 1 for d in 1:D)
     ncell > 0 || throw(ArgumentError("marker grid has no cells"))
+    ncell <= 2_000_000 || throw(ArgumentError(
+        "marker grid has $ncell cells; pass a coarser Cartesian vertex set",
+    ))
     layout = nxcell isa Integer ? ntuple(_ -> Int(nxcell), D) : Tuple(Int.(nxcell))
     length(layout) == D || throw(ArgumentError("nxcell needs one count per axis"))
     per_cell = prod(layout)

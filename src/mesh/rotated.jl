@@ -66,6 +66,23 @@ struct SurfaceLayerMesh{G}
     surface_layer::Vector{Int}
     frame::SlabFrame
     base_y::Float64
+    polygon::Vector{VectorValue{2, Float64}}
+    box::NTuple{4, Float64}
+end
+
+"""
+    rotated_surface_split(; kwargs...)
+
+Nested split of `rotated_surface_layers`. The inner block is the inclusion
+below the lid base. The outer block is the frame plus every `surface_layers`
+cell. Faces of the cut, including a cropped top on the lid base, stay
+`"interface"`.
+"""
+struct SurfaceLayerSplit
+    model::DiscreteModel
+    inner::DiscreteModel
+    outer::DiscreteModel
+    mesh::SurfaceLayerMesh
 end
 
 function rotated_surface_layers(;
@@ -80,12 +97,17 @@ function rotated_surface_layers(;
         growth::Real = 4,
         amplitude::Real = 0.04,
         base_y::Real = 1,
+        xmin::Real = 0,
+        xmax::Real = 1,
+        ymin::Real = 0,
     )
     layers >= 2 || throw(ArgumentError("the surface lid needs at least two layers"))
     band > 0 || throw(ArgumentError("the surface lid thickness must be positive"))
     growth > 1 || throw(ArgumentError("the surface layers must thicken toward the box"))
     amplitude >= 0 || throw(ArgumentError("the topographic amplitude must be non-negative"))
     base_y = float(base_y)
+    box = (float(xmin), float(xmax), float(ymin), base_y)
+    box[1] < box[2] && box[3] < box[4] || throw(ArgumentError("the surface box must have positive size"))
     nodes, index, cells, n_inner, frame = _rotated_body(;
         nξ = nξ,
         nη = nη,
@@ -93,11 +115,18 @@ function rotated_surface_layers(;
         half_length = half_length,
         half_width = half_width,
         angle = angle,
-        crop = false,
+        crop = true,
+        box = box,
     )
     n_body = length(cells)
     mask = [trues(n_inner); falses(n_body - n_inner)]
-    chain = _top_chain(_quad_model(nodes, cells), mask, frame)
+    polygon = _slab_fits(frame, box) ?
+        VectorValue{2, Float64}[_rectangle_corners(frame)...] :
+        clip_rectangle_to_box(frame, box)
+    chain = _top_chain(
+        _quad_model(nodes, cells), mask, frame;
+        cropped = !_slab_fits(frame, box), box,
+    )
     all(i -> abs(nodes[i][2] - base_y) <= 1.0e-8, chain) || throw(
         ArgumentError("surface_layers base_y=$base_y does not match the body top"),
     )
@@ -110,7 +139,8 @@ function rotated_surface_layers(;
         fraction = ordinates[level]
         for i in eachindex(chain)
             x = nodes[chain[i]][1]
-            height = band + amplitude * sin(π * x)^2
+            ξ = (x - box[1]) / (box[2] - box[1])
+            height = band + amplitude * sin(π * ξ)^2
             column[i, level] = _weld!(nodes, index, VectorValue(x, base_y + fraction * height))
         end
     end
@@ -138,7 +168,20 @@ function rotated_surface_layers(;
     region[(n_inner + 1):n_body] .= 2
     region[(n_body + 1):end] .= 3
     grid = UnstructuredGrid(nodes, Table(cells), [QUAD4], fill(Int8(1), length(cells)))
-    return SurfaceLayerMesh(grid, region, surface_layer, frame, base_y)
+    return SurfaceLayerMesh(grid, region, surface_layer, frame, base_y, polygon, box)
+end
+
+function rotated_surface_split(; kwargs...)
+    mesh = rotated_surface_layers(; kwargs...)
+    model = _model_from_grid(mesh.grid)
+    tag_surface_layers!(model, mesh)
+    mask = mesh.region .== 1
+    any(mask) || throw(ArgumentError("the surface-layer split has no inner cells"))
+    all(mask) && throw(ArgumentError("the surface-layer split has no outer cells"))
+    inner = _detach(tag_interface!(restrict(model, mask)))
+    outer = _detach(tag_interface!(restrict(model, .!mask)))
+    tag_open_top!(outer)
+    return SurfaceLayerSplit(model, inner, outer, mesh)
 end
 
 """
@@ -402,15 +445,17 @@ function _rotated_body(;
         half_width::Real,
         angle::Real,
         crop::Bool = true,
+        box = (0.0, 1.0, 0.0, 1.0),
     )
     iseven(nξ) && iseven(nη) ||
         throw(ArgumentError("nξ and nη must be even so each side has a midpoint node"))
     nξ > 0 && nη > 0 && n_out > 0 ||
         throw(ArgumentError("element counts must be positive"))
     frame = _slab_frame(half_length, half_width, angle; require_fit = !crop)
-    if crop && !_slab_fits(frame)
-        return _cropped_body(; nξ, nη, n_out, frame)
+    if crop && !_slab_fits(frame, box)
+        return _cropped_body(; nξ, nη, n_out, frame, box)
     end
+    box == (0.0, 1.0, 0.0, 1.0) || throw(ArgumentError("an uncropped surface inclusion still uses the unit square"))
     nodes = Vector{VectorValue{2, Float64}}()
     index = Dict{NTuple{2, Int}, Int}()
     cells = Vector{Vector{Int32}}()
@@ -420,8 +465,8 @@ function _rotated_body(;
     return nodes, index, cells, n_inner, frame
 end
 
-function _top_chain(model, mask, frame)
-    _check_cut(model, mask, frame)
+function _top_chain(model, mask, frame; cropped::Bool = false, box = (0.0, 1.0, 0.0, 1.0))
+    cropped ? _check_cropped_cut(model, mask, frame, box) : _check_cut(model, mask, frame)
     topo = get_grid_topology(model)
     coords = Gridap.Geometry.get_node_coordinates(model)
     vertices_of = Gridap.Geometry.get_faces(topo, 1, 0)
@@ -434,7 +479,7 @@ function _top_chain(model, mask, frame)
         left = Int(verts[1])
         right = Int(verts[2])
         on_top =
-            abs(coords[left][2] - 1) <= 1.0e-8 && abs(coords[right][2] - 1) <= 1.0e-8
+            abs(coords[left][2] - box[4]) <= 1.0e-8 && abs(coords[right][2] - box[4]) <= 1.0e-8
         on_top || continue
         if coords[left][1] > coords[right][1]
             left, right = right, left
@@ -453,8 +498,8 @@ function _top_chain(model, mask, frame)
     end
     length(chain) == length(nxt) + 1 ||
         throw(ArgumentError("the top boundary does not connect the two top corners"))
-    abs(coords[chain[1]][1]) <= 1.0e-8 && abs(coords[chain[end]][1] - 1) <= 1.0e-8 ||
-        throw(ArgumentError("the top boundary does not run from x = 0 to x = 1"))
+    abs(coords[chain[1]][1] - box[1]) <= 1.0e-8 && abs(coords[chain[end]][1] - box[2]) <= 1.0e-8 ||
+        throw(ArgumentError("the top boundary does not run across the box"))
     return chain
 end
 
@@ -470,6 +515,21 @@ function _graded_ordinates(layers, growth)
     end
     ordinates[end] = 1.0
     return ordinates
+end
+
+function _check_cropped_cut(model, mask, frame, box = (0.0, 1.0, 0.0, 1.0))
+    polygon = clip_rectangle_to_box(frame, box)
+    centers = collect(
+        map(get_cell_coordinates(get_grid(model))) do vertices
+            return sum(vertices) / length(vertices)
+        end
+    )
+    for cell in eachindex(mask)
+        inside = in_convex_polygon(polygon, centers[cell]) && centers[cell][2] <= box[4] + 1.0e-8
+        mask[cell] == inside ||
+            throw(ArgumentError("cell $cell lies on the wrong side of the cropped inclusion"))
+    end
+    return nothing
 end
 
 function _check_cut(model, mask, frame)

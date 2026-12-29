@@ -60,7 +60,11 @@ or unit cube. JustRelax-inner uses that same set, with a stretched marker
 grid when the inner block is finer. The free surface is the top of the
 `surface_layers` lid: after a committed step those layers move with the
 fluid while the lid base stays fixed. A rotated rectangle that sticks out of
-the unit square is cropped to a polygon. JustRelax-inner shear-band coupling
+the unit square is cropped to a polygon. A wider 2D lid box can crop only
+the top of that inclusion. The same crop keeps an inclined
+inner block below the lid base in 2D and in 3D, so the moving layers stay
+in the outer FEM mesh. JustRelax-inner can fill that cropped block in 2D
+and on the extruded 3D prism. JustRelax-inner shear-band coupling
 can run under MPI. Mesh, physics, solver, coupling, and I/O stay separate.
 
 ## Benchmarks kept with the code
@@ -75,7 +79,9 @@ VTK files are gitignored and stay on disk.
 
 ```bash
 julia --project=. -e 'using Pkg; Pkg.test()'
+julia --project=environments/coupled test/justrelax_surface.jl
+julia --project=environments/coupled test/justrelax_surface3d.jl
 ```
 
 See `docs/coupling.md` for the exchange, the hybrid plastic load, and the
-current limitations.
+current limitations. Open work is listed in `docs/unfinished.md`.
