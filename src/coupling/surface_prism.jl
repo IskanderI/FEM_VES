@@ -3,9 +3,7 @@
 
 Viscous nested coupling on the rotated prism with a `surface_layers` lid.
 The inner block stops at the lid base. The moving layers stay in the outer
-FEM mesh. If the rectangle would enter those layers, the prism is cropped to
-the extruded polygon whose top lies on the lid base, and that top is part of
-the cut.
+FEM mesh. The rectangle must fit below that lid.
 """
 function solve_prism_surface_coupling(;
         nξ::Integer = 4,
@@ -96,25 +94,18 @@ function solve_prism_surface_coupling(;
 end
 
 function _prism_surface_geometry(mesh)
-    polygon = mesh.polygon
-    cropped = !_slab_fits(mesh.frame)
-    inside_section = cropped ?
-        (point -> in_convex_polygon(polygon, point)) :
-        (point -> in_slab(mesh.frame, point))
-    on_cut_section = cropped ?
-        (point -> on_polygon_boundary(polygon, point) && !on_surface_wall(point)) :
-        (point -> on_slab_boundary(mesh.frame, point))
-    normal_section = cropped ?
-        (point -> polygon_normal(polygon, point)) :
-        (point -> slab_normal(mesh.frame, point))
-    pin2 = cropped ? _surface_pin(polygon) : (mesh.frame.center - mesh.frame.b * mesh.frame.ey)
+    _slab_fits(mesh.frame) || throw(
+        ArgumentError("the rotated prism surface inclusion must fit in the unit square"),
+    )
+    frame = mesh.frame
+    pin2 = frame.center - frame.b * frame.ey
     return CutGeometry(
-        point -> 0.0 < point[2] < 1.0 && inside_section(_cross_section(point)),
+        point -> 0.0 < point[2] < 1.0 && in_slab(frame, _cross_section(point)),
         point -> begin
-            normal = normal_section(_cross_section(point))
+            normal = slab_normal(frame, _cross_section(point))
             VectorValue(normal[1], 0.0, normal[2])
         end,
-        point -> !on_prism_surface_wall(point) && on_cut_section(_cross_section(point)),
+        point -> !on_prism_surface_wall(point) && on_slab_boundary(frame, _cross_section(point)),
         VectorValue(pin2[1], 0.5, pin2[2]),
     )
 end

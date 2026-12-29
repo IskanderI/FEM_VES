@@ -31,9 +31,78 @@ function _log_line(io, line)
     return nothing
 end
 
+function _epsII_value(A)
+    dimension = size(A, 1)
+    if dimension == 2
+        trace = A[1, 1] + A[2, 2]
+        mean_trace = trace / 2
+        contraction = (A[1, 1] - mean_trace)^2 + (A[2, 2] - mean_trace)^2 + 2 * A[1, 2]^2
+        return sqrt(contraction / 2)
+    end
+    mean_trace = (A[1, 1] + A[2, 2] + A[3, 3]) / 3
+    contraction = 0.0
+    for j in 1:3, i in 1:3
+        value = A[i, j] - (i == j ? mean_trace : 0.0)
+        contraction += value^2
+    end
+    return sqrt(contraction / 2)
+end
+
+function _pack_stress_vtk(means, model)
+    space = FESpace(model, ReferenceFE(lagrangian, Float64, 0); conformity = :L2)
+    D = num_cell_dims(model)
+    if D == 2
+        sxx = FEFunction(space, [mean[1, 1] for mean in means])
+        syy = FEFunction(space, [mean[2, 2] for mean in means])
+        sxy = FEFunction(space, [mean[1, 2] for mean in means])
+        return Operation((xx, yy, xy) -> SymTensorValue(xx, xy, yy))(sxx, syy, sxy)
+    end
+    sxx = FEFunction(space, [mean[1, 1] for mean in means])
+    syy = FEFunction(space, [mean[2, 2] for mean in means])
+    szz = FEFunction(space, [mean[3, 3] for mean in means])
+    sxy = FEFunction(space, [mean[1, 2] for mean in means])
+    sxz = FEFunction(space, [mean[1, 3] for mean in means])
+    syz = FEFunction(space, [mean[2, 3] for mean in means])
+    return Operation((xx, yy, zz, xy, xz, yz) -> SymTensorValue(xx, xy, xz, yy, yz, zz))(
+        sxx, syy, szz, sxy, sxz, syz,
+    )
+end
+
+function _stored_stress_field(problem)
+    τ = problem.τ
+    (τ === nothing || isempty(τ)) && return nothing
+    any(cell -> any(!iszero, cell), τ) || return nothing
+    means = [sum(cell) / length(cell) for cell in τ]
+    return _pack_stress_vtk(means, problem.model)
+end
+
+"""
+    fem_vtk_fields(problem; velocity = problem.uh)
+
+Velocity, pressure, strain rate, and stress for ParaView. Strain rate is
+`ε(v)`. Stress is the stored Maxwell / plastic stress when that history is
+nonzero, otherwise `2 ε(v)`. Both tensors and their second invariants are
+written.
+"""
+function fem_vtk_fields(problem; velocity = problem.uh)
+    velocity === nothing && throw(ArgumentError("VTK output needs a velocity field"))
+    strain = ε(velocity)
+    stored = _stored_stress_field(problem)
+    stress = stored === nothing ? 2 * strain : stored
+    fields = Dict{String, Any}(
+        "velocity" => velocity,
+        "strain_rate" => strain,
+        "stress" => stress,
+        "epsII" => Operation(_epsII_value)(strain),
+        "tauII" => Operation(_epsII_value)(stress),
+    )
+    problem.ph === nothing || (fields["pressure"] = problem.ph)
+    return fields
+end
+
 function _write_velocity_vtk(problem, path)
     problem.uh === nothing && return path
-    writevtk(problem.Ω, path; cellfields = Dict("velocity" => problem.uh, "pressure" => problem.ph))
+    writevtk(problem.Ω, path; cellfields = fem_vtk_fields(problem))
     return path
 end
 

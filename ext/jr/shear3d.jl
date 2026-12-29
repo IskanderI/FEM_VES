@@ -882,15 +882,10 @@ function write_problem(problem, path)
     τ = [row.tauII for row in rows]
     εII = [row.epsII for row in rows]
     space = FESpace(problem.model, ReferenceFE(lagrangian, Float64, 0); conformity = :L2)
-    writevtk(
-        problem.Ω, path;
-        cellfields = Dict(
-            "velocity" => problem.uh,
-            "pressure" => problem.ph,
-            "tauII" => FEFunction(space, τ),
-            "epsII" => FEFunction(space, εII),
-        ),
-    )
+    fields = FEM_VES.fem_vtk_fields(problem)
+    fields["tauII"] = FEFunction(space, τ)
+    fields["epsII"] = FEFunction(space, εII)
+    writevtk(problem.Ω, path; cellfields = fields)
     return rows
 end
 

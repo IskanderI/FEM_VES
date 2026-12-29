@@ -113,6 +113,8 @@ function write_frame(problem, velocity, t, path)
             "Velocity" => velocity,
             "Velocity_analytic" => analytic,
             "relative_vx_error" => relative,
+            "strain_rate" => ε(velocity),
+            "stress" => 2 * ε(velocity),
         ),
     )
     return basename(path) * ".vtu"

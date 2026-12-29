@@ -6,6 +6,7 @@
 using Test
 using FEM_VES
 import Gridap
+using Gridap: VectorValue
 
 function _mean_thickness(mesh, coords, cells, layer)
     total = 0.0
@@ -142,12 +143,10 @@ function surface_height_or_mesh(problem, x)
     return surface_height(problem, x)
 end
 
-@testset "cropped inclusion stops at the lid base" begin
-    mesh = rotated_surface_layers(;
-        nξ = 8, nη = 8, n_out = 3, half_length = 0.45, half_width = 0.45, angle = 45, layers = 4,
-    )
-    @test maximum(point[2] for point in mesh.polygon) <= 1 + 1.0e-8
-    @test length(mesh.polygon) > 4
+@testset "inclusion stops at the lid base" begin
+    mesh = rotated_surface_layers(; nξ = 8, nη = 4, n_out = 3, layers = 4)
+    @test maximum(point[2] for point in mesh.polygon) < 1 - 1.0e-8
+    @test length(mesh.polygon) == 4
     coords = collect(Gridap.Geometry.get_node_coordinates(mesh.grid))
     cells = Gridap.Geometry.get_cell_node_ids(mesh.grid)
     inner_nodes = Set{Int}()
@@ -166,12 +165,10 @@ end
     end
     @test lid_inner == 0
     @test all(coords[i][2] <= 1 + 1.0e-8 for i in inner_nodes)
-    split = rotated_surface_split(;
-        nξ = 8, nη = 8, n_out = 3, half_length = 0.45, half_width = 0.45, angle = 45, layers = 4,
-    )
+    split = rotated_surface_split(; nξ = 8, nη = 4, n_out = 3, layers = 4)
     inner_coords = collect(Gridap.Geometry.get_node_coordinates(split.inner))
     @test all(point -> point[2] <= 1 + 1.0e-8, inner_coords)
-    @test any(point -> abs(point[2] - 1) <= 1.0e-8, inner_coords)
+    @test maximum(point[2] for point in inner_coords) < 1 - 1.0e-8
     labels = Gridap.Geometry.get_face_labeling(split.inner)
     @test "interface" in labels.tag_to_name
     outer_labels = Gridap.Geometry.get_face_labeling(split.outer)
@@ -180,6 +177,12 @@ end
     problem = rotated_surface_inclusion(mesh)
     @test problem.phase_at((0.5, 1.05)) == 1
     @test problem.phase_at((0.5, 0.5)) == 2
+end
+
+@testset "oversized inclusion does not fit the lid" begin
+    @test_throws ArgumentError rotated_surface_layers(;
+        nξ = 8, nη = 8, n_out = 3, half_length = 0.45, half_width = 0.45, angle = 45, layers = 4,
+    )
 end
 
 @testset "surface-layer coupling" begin
@@ -196,31 +199,14 @@ end
     @test abs(lid - lid_mono) < 5.0e-5
 end
 
-@testset "cropped surface-layer coupling" begin
-    coupling = solve_rotated_surface_coupling(;
-        nξ = 8, nη = 8, n_out = 3, half_length = 0.45, half_width = 0.45, angle = 45,
-        layers = 4, maxiter = 20, verbose = false,
-    )
-    monolithic = sample_velocity(coupling.monolithic, (0.5, 0.5))[2]
-    coupled = sample_velocity(coupling.inner, (0.5, 0.5))[2]
-    lid = sample_velocity(coupling.outer, (0.5, 1.05))[2]
-    lid_mono = sample_velocity(coupling.monolithic, (0.5, 1.05))[2]
-    @test monolithic < 0
-    @test coupled < 0
-    @test coupling.velocity_error < 0.05
-    @test abs(lid - lid_mono) < 5.0e-4
-    @test maximum(point[2] for point in Gridap.Geometry.get_node_coordinates(coupling.inner.model)) <=
-        1 + 1.0e-8
-end
-
-@testset "wider lid box crops only the inclusion top" begin
+@testset "wider lid box keeps the uncropped inclusion" begin
     mesh = rotated_surface_layers(;
-        nξ = 8, nη = 8, n_out = 3, half_length = 0.3783, half_width = 0.3783,
+        nξ = 8, nη = 8, n_out = 3, half_length = 0.32, half_width = 0.32,
         angle = 45, layers = 4, xmin = -0.25, xmax = 1.25, ymin = -0.25,
     )
     @test mesh.box == (-0.25, 1.25, -0.25, 1.0)
-    @test maximum(point[2] for point in mesh.polygon) <= 1 + 1.0e-8
-    @test any(point -> abs(point[2] - 1) <= 1.0e-8, mesh.polygon)
+    @test length(mesh.polygon) == 4
+    @test maximum(point[2] for point in mesh.polygon) < 1 - 1.0e-8
     @test all(point -> point[1] > -0.25 + 1.0e-8, mesh.polygon)
     @test all(point -> point[1] < 1.25 - 1.0e-8, mesh.polygon)
     @test all(point -> point[2] > -0.25 + 1.0e-8, mesh.polygon)
@@ -228,11 +214,20 @@ end
     @test minimum(point[1] for point in coords) ≈ -0.25
     @test maximum(point[1] for point in coords) ≈ 1.25
     @test minimum(point[2] for point in coords) ≈ -0.25
+    cells = Gridap.Geometry.get_cell_node_ids(mesh.grid)
+    inner_nodes = Set{Int}()
+    for cell in eachindex(mesh.region)
+        mesh.region[cell] == 1 || continue
+        union!(inner_nodes, Int.(cells[cell]))
+    end
+    @test all(coords[i][1] > -0.25 + 1.0e-8 for i in inner_nodes)
+    @test all(coords[i][1] < 1.25 - 1.0e-8 for i in inner_nodes)
+    @test all(coords[i][2] > -0.25 + 1.0e-8 for i in inner_nodes)
 end
 
 @testset "spider lid marker grid stays Cartesian" begin
     split = rotated_surface_split(;
-        nξ = 16, nη = 16, n_out = 8, half_length = 0.3783, half_width = 0.3783,
+        nξ = 16, nη = 16, n_out = 8, half_length = 0.32, half_width = 0.32,
         angle = 45, layers = 10,
     )
     coords = collect(Gridap.Geometry.get_node_coordinates(split.model))

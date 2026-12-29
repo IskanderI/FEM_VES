@@ -60,12 +60,13 @@ or unit cube. JustRelax-inner uses that same set, with a stretched marker
 grid when the inner block is finer. The free surface is the top of the
 `surface_layers` lid: after a committed step those layers move with the
 fluid while the lid base stays fixed. A rotated rectangle that sticks out of
-the unit square is cropped to a polygon. A wider 2D lid box can crop only
-the top of that inclusion. The same crop keeps an inclined
-inner block below the lid base in 2D and in 3D, so the moving layers stay
-in the outer FEM mesh. JustRelax-inner can fill that cropped block in 2D
-and on the extruded 3D prism. JustRelax-inner shear-band coupling
-can run under MPI. Mesh, physics, solver, coupling, and I/O stay separate.
+the unit square is cropped to a polygon on the closed `rotated_split` mesh.
+The surface lid keeps that rectangle uncropped: it must fit below the lid
+base and inside the body box. A wider 2D lid box is allowed when the
+rectangle still fits. JustRelax-inner uses the rotated slab of that
+inclusion in 2D and the rotated prism in 3D. JustRelax-inner shear-band
+coupling can run under MPI. Mesh, physics, solver, coupling, and I/O stay
+separate.
 
 ## Benchmarks kept with the code
 

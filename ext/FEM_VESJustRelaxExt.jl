@@ -48,6 +48,7 @@ module Viscous2D
     using MPI
     using FEM_VES
     using Gridap
+    using Gridap.TensorValues: SymTensorValue
     import Gridap.CellData: Interpolable, KDTreeSearch
     using LinearAlgebra: norm
     using Printf

@@ -37,6 +37,8 @@ function write_problem(problem, path)
             "tau_II" => tau_II,
             "eps_II" => eps_II,
             "Velocity" => problem.uh,
+            "strain_rate" => ε(problem.uh),
+            "stress" => 2 * ε(problem.uh),
         ),
     )
     return path * ".vtu"

@@ -121,36 +121,17 @@ function _rotated_geometry(frame)
     )
 end
 
-function _surface_pin(polygon; box = (0.0, 1.0, 0.0, 1.0))
-    best = nothing
-    best_length = -1.0
-    n = length(polygon)
-    for i in 1:n
-        a = polygon[i]
-        b = polygon[mod1(i + 1, n)]
-        mid = (a + b) / 2
-        on_surface_wall(mid; box) && continue
-        length_ab = hypot(Float64(b[1] - a[1]), Float64(b[2] - a[2]))
-        if length_ab > best_length
-            best_length = length_ab
-            best = mid
-        end
-    end
-    best === nothing && throw(ArgumentError("the cropped inclusion has no remaining cut"))
-    return best
-end
-
 function _surface_geometry(mesh)
     box = hasproperty(mesh, :box) ? mesh.box : (0.0, 1.0, 0.0, 1.0)
-    if _slab_fits(mesh.frame, box)
-        return _rotated_geometry(mesh.frame)
-    end
-    polygon = mesh.polygon
+    _slab_fits(mesh.frame, box) || throw(
+        ArgumentError("the rotated surface inclusion must fit in the body box"),
+    )
+    frame = mesh.frame
     return CutGeometry(
-        point -> in_convex_polygon(polygon, point),
-        point -> polygon_normal(polygon, point),
-        point -> on_polygon_boundary(polygon, point) && !on_surface_wall(point; box),
-        _surface_pin(polygon; box),
+        point -> in_slab(frame, point),
+        point -> slab_normal(frame, point),
+        point -> on_slab_boundary(frame, point),
+        frame.center - frame.b * frame.ey,
     )
 end
 
@@ -159,8 +140,7 @@ end
 
 Viscous nested coupling on the rotated inclusion with a `surface_layers` lid.
 The inner block stops at the lid base. The moving layers stay in the outer
-FEM mesh. If the rectangle would enter those layers, it is cropped to a
-polygon whose top lies on the lid base, and that top is part of the cut.
+FEM mesh. The rectangle must fit below that lid and inside the body box.
 """
 function solve_rotated_surface_coupling(;
         nξ::Integer = 8,
@@ -173,6 +153,9 @@ function solve_rotated_surface_coupling(;
         maxiter::Integer = 40,
         ω::Real = 0.4,
         verbose::Bool = false,
+        xmin::Real = 0,
+        xmax::Real = 1,
+        ymin::Real = 0,
     )
     split = rotated_surface_split(;
         nξ = nξ,
@@ -182,6 +165,9 @@ function solve_rotated_surface_coupling(;
         half_width = half_width,
         angle = angle,
         layers = layers,
+        xmin = xmin,
+        xmax = xmax,
+        ymin = ymin,
     )
     geometry = _surface_geometry(split.mesh)
     materials = _rectangle_materials()

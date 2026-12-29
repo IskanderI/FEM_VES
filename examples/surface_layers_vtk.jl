@@ -48,6 +48,8 @@ function main()
             "tau_II" => tau_II,
             "eps_II" => eps_II,
             "Velocity" => problem.uh,
+            "strain_rate" => ε(problem.uh),
+            "stress" => 2 * ε(problem.uh),
             "region" => CellField(Float64.(mesh.region), problem.Ω, PhysicalDomain()),
             "surface_layer" => CellField(Float64.(mesh.surface_layer), problem.Ω, PhysicalDomain()),
         ),

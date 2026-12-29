@@ -49,6 +49,8 @@ function main(; n = 64)
             "tau_II" => tau_II,
             "eps_II" => eps_II,
             "Velocity" => problem.uh,
+            "strain_rate" => ε(problem.uh),
+            "stress" => 2 * ε(problem.uh),
         ),
     )
     println("wrote ", path, ".vtu")

@@ -130,9 +130,9 @@ end
 """
 Prism with a conforming lid on the original top.
 
-The body is `prism_split`, cropped at the lid base when the rectangle would
-leave the unit square. Coordinates are `(x, strike, z)` with `+z` up. The lid
-sits above `base_z`.
+The body is `prism_split` below the lid base. The rectangle must fit in the
+unit square. Coordinates are `(x, strike, z)` with `+z` up. The lid sits
+above `base_z`.
 """
 struct PrismSurfaceLayerMesh{G}
     grid::G

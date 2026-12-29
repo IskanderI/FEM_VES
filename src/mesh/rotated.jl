@@ -53,12 +53,13 @@ end
 """
 Rotated box with a conforming lid on the original top.
 
-The rectangle and the eight frame blocks are the `rotated_split` mesh. The
-lid is welded to the body top at `base_y`, which defaults to 1 and may be any
+The rectangle and the eight frame blocks fill the body box. The rectangle
+must fit strictly inside that box and stay below the lid base. The lid is
+welded to the body top at `base_y`, which defaults to 1 and may be any
 flat height that matches that top. Layer 1 is the thinnest and its top
 boundary is the free surface. The lid follows
 `y = base_y + band + amplitude * sin(π x)^2`, flat against the side walls and
-highest at the center.
+highest at the center. `xmin`, `xmax`, and `ymin` can widen the body box.
 """
 struct SurfaceLayerMesh{G}
     grid::G
@@ -75,8 +76,7 @@ end
 
 Nested split of `rotated_surface_layers`. The inner block is the inclusion
 below the lid base. The outer block is the frame plus every `surface_layers`
-cell. Faces of the cut, including a cropped top on the lid base, stay
-`"interface"`.
+cell. Faces of the cut stay `"interface"`.
 """
 struct SurfaceLayerSplit
     model::DiscreteModel
@@ -115,18 +115,13 @@ function rotated_surface_layers(;
         half_length = half_length,
         half_width = half_width,
         angle = angle,
-        crop = true,
+        crop = false,
         box = box,
     )
     n_body = length(cells)
     mask = [trues(n_inner); falses(n_body - n_inner)]
-    polygon = _slab_fits(frame, box) ?
-        VectorValue{2, Float64}[_rectangle_corners(frame)...] :
-        clip_rectangle_to_box(frame, box)
-    chain = _top_chain(
-        _quad_model(nodes, cells), mask, frame;
-        cropped = !_slab_fits(frame, box), box,
-    )
+    polygon = VectorValue{2, Float64}[_rectangle_corners(frame)...]
+    chain = _top_chain(_quad_model(nodes, cells), mask, frame; box)
     all(i -> abs(nodes[i][2] - base_y) <= 1.0e-8, chain) || throw(
         ArgumentError("surface_layers base_y=$base_y does not match the body top"),
     )
@@ -214,10 +209,10 @@ function tag_surface_layers!(model, lid::AbstractVector{Bool})
     return model
 end
 
-function _slab_frame(half_length, half_width, angle; require_fit::Bool = true)
+function _slab_frame(half_length, half_width, angle; require_fit::Bool = true, box = (0.0, 1.0, 0.0, 1.0))
     frame = _open_slab_frame(half_length, half_width, angle)
-    if require_fit && !_slab_fits(frame)
-        throw(ArgumentError("the rotated rectangle does not fit in the unit square"))
+    if require_fit && !_slab_fits(frame, box)
+        throw(ArgumentError("the rotated rectangle does not fit in the body box"))
     end
     return frame
 end
@@ -276,11 +271,12 @@ end
 # corner that is follows the outward normal, so a southeast tilt uses the
 # opposite walls from a northeast tilt. Shared edges use the same endpoints and
 # the same uniform count, so welding recovers one interface.
-function _emit_frame!(cells, nodes, index, frame, nξ, nη, n_out)
+function _emit_frame!(cells, nodes, index, frame, nξ, nη, n_out; box = (0.0, 1.0, 0.0, 1.0))
     corners = _rectangle_corners(frame)
     walls = _corner_walls(corners)
     counts = (nξ ÷ 2, nη ÷ 2, nξ ÷ 2, nη ÷ 2)
     quads = NTuple{4, VectorValue{2, Float64}}[]
+    xmin, xmax, ymin, ymax = box
     for side in 1:4
         head = side
         tail = mod1(side + 1, 4)
@@ -296,15 +292,15 @@ function _emit_frame!(cells, nodes, index, frame, nξ, nη, n_out)
                 "the rectangle has a side parallel to the box; axis-aligned blocks use rectangle_split",
             ),
         )
-        box = VectorValue(normal[1] > 0 ? 1.0 : 0.0, normal[2] > 0 ? 1.0 : 0.0)
-        first = (start, _wall_point(start, walls[head]), box, middle)
-        second = (middle, box, _wall_point(stop, walls[tail]), stop)
+        corner = VectorValue(normal[1] > 0 ? xmax : xmin, normal[2] > 0 ? ymax : ymin)
+        first = (start, _wall_point(start, walls[head], box), corner, middle)
+        second = (middle, corner, _wall_point(stop, walls[tail], box), stop)
         push!(quads, first, second)
         half = counts[side]
         _emit_block!(cells, nodes, index, first, n_out, half, "side $side outward")
         _emit_block!(cells, nodes, index, second, n_out, half, "side $side return")
     end
-    _check_cover(quads, frame)
+    _check_cover(quads, frame, box)
     return nothing
 end
 
@@ -338,11 +334,12 @@ function _unique_extreme(corners, coordinate, largest)
     return hits[1]
 end
 
-function _wall_point(corner, side)
-    side == :south && return VectorValue(corner[1], 0.0)
-    side == :east && return VectorValue(1.0, corner[2])
-    side == :north && return VectorValue(corner[1], 1.0)
-    return VectorValue(0.0, corner[2])
+function _wall_point(corner, side, box = (0.0, 1.0, 0.0, 1.0))
+    xmin, xmax, ymin, ymax = box
+    side == :south && return VectorValue(corner[1], ymin)
+    side == :east && return VectorValue(xmax, corner[2])
+    side == :north && return VectorValue(corner[1], ymax)
+    return VectorValue(xmin, corner[2])
 end
 
 function _polygon_area(corners)
@@ -355,12 +352,13 @@ function _polygon_area(corners)
     return 0.5 * area
 end
 
-function _check_cover(quads, frame)
+function _check_cover(quads, frame, box = (0.0, 1.0, 0.0, 1.0))
     total = 4 * frame.a * frame.b
     for corners in quads
         total += _polygon_area(corners)
     end
-    abs(total - 1) < 1.0e-8 || throw(
+    area = (box[2] - box[1]) * (box[4] - box[3])
+    abs(total - area) < 1.0e-8 || throw(
         ArgumentError("the frame blocks leave a gap or an overlap around the rectangle"),
     )
     return nothing
@@ -451,22 +449,22 @@ function _rotated_body(;
         throw(ArgumentError("nξ and nη must be even so each side has a midpoint node"))
     nξ > 0 && nη > 0 && n_out > 0 ||
         throw(ArgumentError("element counts must be positive"))
-    frame = _slab_frame(half_length, half_width, angle; require_fit = !crop)
+    frame = _slab_frame(half_length, half_width, angle; require_fit = !crop, box)
     if crop && !_slab_fits(frame, box)
         return _cropped_body(; nξ, nη, n_out, frame, box)
     end
-    box == (0.0, 1.0, 0.0, 1.0) || throw(ArgumentError("an uncropped surface inclusion still uses the unit square"))
+    _slab_fits(frame, box) || throw(ArgumentError("the rotated rectangle does not fit in the body box"))
     nodes = Vector{VectorValue{2, Float64}}()
     index = Dict{NTuple{2, Int}, Int}()
     cells = Vector{Vector{Int32}}()
     _emit_rectangle!(cells, nodes, index, frame, Int(nξ), Int(nη))
     n_inner = length(cells)
-    _emit_frame!(cells, nodes, index, frame, Int(nξ), Int(nη), Int(n_out))
+    _emit_frame!(cells, nodes, index, frame, Int(nξ), Int(nη), Int(n_out); box)
     return nodes, index, cells, n_inner, frame
 end
 
-function _top_chain(model, mask, frame; cropped::Bool = false, box = (0.0, 1.0, 0.0, 1.0))
-    cropped ? _check_cropped_cut(model, mask, frame, box) : _check_cut(model, mask, frame)
+function _top_chain(model, mask, frame; box = (0.0, 1.0, 0.0, 1.0))
+    _check_cut(model, mask, frame)
     topo = get_grid_topology(model)
     coords = Gridap.Geometry.get_node_coordinates(model)
     vertices_of = Gridap.Geometry.get_faces(topo, 1, 0)
@@ -515,21 +513,6 @@ function _graded_ordinates(layers, growth)
     end
     ordinates[end] = 1.0
     return ordinates
-end
-
-function _check_cropped_cut(model, mask, frame, box = (0.0, 1.0, 0.0, 1.0))
-    polygon = clip_rectangle_to_box(frame, box)
-    centers = collect(
-        map(get_cell_coordinates(get_grid(model))) do vertices
-            return sum(vertices) / length(vertices)
-        end
-    )
-    for cell in eachindex(mask)
-        inside = in_convex_polygon(polygon, centers[cell]) && centers[cell][2] <= box[4] + 1.0e-8
-        mask[cell] == inside ||
-            throw(ArgumentError("cell $cell lies on the wrong side of the cropped inclusion"))
-    end
-    return nothing
 end
 
 function _check_cut(model, mask, frame)

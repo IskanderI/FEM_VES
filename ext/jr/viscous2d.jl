@@ -827,6 +827,7 @@ function main(;
     eps_mono = Operation(strain_second_invariant)(∇(result.monolithic.uh))
     tau_mono = Operation(e -> 2.0 * e)(eps_mono)
     residual_mono = -2.0 * divergence(ε(result.monolithic.uh)) + ∇(result.monolithic.ph) - force
+    mono_fields = FEM_VES.fem_vtk_fields(result.monolithic)
     writevtk(
         Ω, path;
         nsubcells = 2,
@@ -835,6 +836,8 @@ function main(;
                 return state(x).velocity
             end,
             "Velocity_monolithic" => result.monolithic.uh,
+            "strain_rate" => mono_fields["strain_rate"],
+            "stress" => mono_fields["stress"],
             "eps_II" => CellField(Ω) do x
                 return state(x).eps
             end,

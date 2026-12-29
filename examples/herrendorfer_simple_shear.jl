@@ -106,6 +106,8 @@ function write_frame(problem, path)
             "Velocity" => velocity,
             "Pressure" => pressure,
             "tau_xy" => dg0(problem.model, τxy),
+            "strain_rate" => ε(velocity),
+            "stress" => fem_vtk_fields(problem; velocity)["stress"],
             "Omega" => dg0(problem.model, omega),
             "Vp" => dg0(problem.model, slip),
             "phase" => dg0(problem.model, phase),

@@ -85,11 +85,8 @@ function rotated_surface_inclusion(mesh::SurfaceLayerMesh)
         _inclusion_material(2, 2.0, Inf),
     )
     frame = mesh.frame
-    polygon = mesh.polygon
-    cropped = !_slab_fits(frame, mesh.box)
     phase_at(x) = begin
-        inside = cropped ? in_convex_polygon(polygon, x) : in_slab(frame, x)
-        return inside && x[2] <= mesh.base_y + 1.0e-8 ? 2 : 1
+        return in_slab(frame, x) && x[2] <= mesh.base_y + 1.0e-8 ? 2 : 1
     end
     return StokesProblem(
         model, materials, phase_at, _ -> VectorValue(0.0, 0.0);
@@ -114,13 +111,10 @@ function prism_surface_inclusion(mesh::PrismSurfaceLayerMesh)
         _inclusion_material(2, 2.0, Inf),
     )
     frame = mesh.frame
-    polygon = mesh.polygon
-    cropped = !_slab_fits(frame)
     phase_at(x) = begin
         section = _cross_section(x)
-        inside = cropped ? in_convex_polygon(polygon, section) : in_slab(frame, section)
         strike = 0.0 < x[2] < 1.0
-        return inside && strike && x[3] <= mesh.base_z + 1.0e-8 ? 2 : 1
+        return in_slab(frame, section) && strike && x[3] <= mesh.base_z + 1.0e-8 ? 2 : 1
     end
     return StokesProblem(
         model, materials, phase_at, _ -> VectorValue(0.0, 0.0, 0.0);

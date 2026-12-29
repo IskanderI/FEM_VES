@@ -15,11 +15,20 @@ This is left for later.
 
 ## 3D moving lid and sinking ball
 
-2D JustRelax-inner now runs on the cropped lid polygon, including the
-marker ball and moving lid. `couple_justrelax_surface(; dimension = 3)`
-puts JustRelax on the extruded prism, including the cropped polygon.
-ALE free-surface motion is still 2D, so a 3D sinking-ball lid run is
-still open.
+2D JustRelax-inner runs on the uncropped rotated inclusion with a moving
+lid. `couple_justrelax_surface(; dimension = 3)` puts JustRelax on the
+rotated prism below that lid. ALE free-surface motion is still 2D, so a
+3D sinking-ball lid run is still open.
+
+## Nested cuts through the moving lid
+
+The inner block still stops at the lid base. A nested cut that crosses the
+moving layers is left for later.
+
+## JustRelax-only surface cut force
+
+The free-surface JustRelax lid still uses a filled FEM inner residual.
+A JustRelax-only cut force did not keep the hybrid free-surface state.
 
 ## MPI for viscous JustRelax modes
 

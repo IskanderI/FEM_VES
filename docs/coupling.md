@@ -49,6 +49,16 @@ left the yielded branch. The production load is hybrid:
 JustRelax still owns the inner state. The FEM inner solve is the interface
 law.
 
+A JustRelax-only surface load was tried on the same free-surface cut. The
+sampled JustRelax traction was assembled onto the outer Q2 nodes, with the
+same mean cut-pressure shift and flux correction. After the hybrid loop had
+converged, that force was within 5% of the FEM residual. The closed loop
+did not keep the hybrid state and settled near `|ΔV|/|V| = 0.25` instead of
+`0.04`. Taking the cut pressure from the outer solve made the one-way force
+match the FEM residual to about 1%, but the closed loop then copied the
+current outer pressure and settled on a false equilibrium. The production
+surface load therefore remains the hybrid FEM residual.
+
 ## Geometry
 
 The inner box is `[0.25, 0.75]` on each axis. 2D `n` must be a multiple of 4
@@ -146,35 +156,30 @@ polygon. Outer cells fill the complement. Faces of the remaining cut stay
 `"interface"`. Inner faces that still lie on the model wall stay `"boundary"`
 and take the wall velocity.
 
-`rotated_surface_layers` uses the same crop when the rectangle would enter
-the lid. The body box defaults to the unit square. `xmin`, `xmax`, and
-`ymin` can widen and deepen that box so only the top of the inclusion is
-cropped. The inner block stops at the lid base. The moving layers stay in
-the outer FEM mesh. The cropped top on that base is part of the cut.
-`solve_rotated_surface_coupling` exchanges a nodal force on that cut. The
+`rotated_surface_layers` keeps the rectangle uncropped. The rectangle must
+fit strictly inside the body box and stay below the lid base. The body box
+defaults to the unit square. `xmin`, `xmax`, and `ymin` can widen and
+deepen that box when the rectangle still fits. The inner block stops at
+the lid base. The moving layers stay in the outer FEM mesh.
+`solve_rotated_surface_coupling` exchanges a nodal force on the cut. The
 inner pressure is shifted by the mean cut pressure, and the outer cut
 velocity is corrected so the inner Dirichlet data have zero net flux.
 
-`prism_surface_layers` extrudes that mesh along strike. The same crop keeps
-the prism below the lid base. `solve_prism_surface_coupling` uses the same
+`prism_surface_layers` extrudes that mesh along strike. The prism stays
+below the lid base. `solve_prism_surface_coupling` uses the same
 nodal-force exchange.
 
-`couple_justrelax_surface` puts JustRelax in that 2D inner block. An
-uncropped rectangle keeps the slab JustRelax grid. A cropped polygon uses a
-Cartesian JustRelax grid on the polygon box; nodes outside the polygon stay
-Dirichlet and take the outer FEM velocity. The outer load is still the
-shifted nodal force of a FEM inner solve on the same cut. `ninner` sets the
-JustRelax grid. On the coarse cropped mesh the Cartesian 8×8 inner solve
-leaves `|ΔV|/|V|` near `0.08`; `ninner = 16` brings that error near `0.03`.
-`run_justrelax_surface_ball` time-steps a slightly denser marker ball through
-that cropped block while the ten lid layers move as a free surface. The
-default box is wider and deeper than the unit square, so only the top of the
-inclined inclusion is cropped. Each step writes outer and inner VTU with
-density, writes markers as `.vtp`, and updates `outer.pvd`, `inner.pvd`, and
-`markers.pvd` for ParaView playback.
-`dimension = 3` runs the same JustRelax lid exchange on the extruded prism.
-DYREL now holds 3D Dirichlet velocity nodes, so the Cartesian prism grid can
-keep nodes outside the polygon fixed.
+`couple_justrelax_surface` puts JustRelax in that 2D inner block on the
+rotated slab grid. The outer load is the shifted nodal force of a FEM
+inner solve on the same cut. `ninner` sets the JustRelax grid.
+`run_justrelax_surface_ball` time-steps a slightly denser marker ball
+through that rotated block while the ten lid layers move as a free
+surface. The default inclusion is shrunk so the 45° rectangle fits below
+the lid. The default box is wider and deeper than the unit square, so FEM
+surrounds the inclusion. Each step writes outer and inner VTU with
+density, writes markers as `.vtp`, and updates `outer.pvd`, `inner.pvd`,
+and `markers.pvd` for ParaView playback.
+`dimension = 3` runs the same JustRelax lid exchange on the rotated prism.
 
 ## MPI
 

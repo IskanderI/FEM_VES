@@ -105,6 +105,8 @@ writevtk(
         "velocity" => problem.uh,
         "pressure" => problem.ph,
         "tauII" => dg0(problem.model, τII),
+        "strain_rate" => ε(problem.uh),
+        "stress" => fem_vtk_fields(problem)["stress"],
         "phase" => dg0(problem.model, phase),
     ),
 )
