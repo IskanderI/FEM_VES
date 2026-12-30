@@ -240,11 +240,14 @@ A uniform `n × n` mesh replaces the refined 500 m grid. The fault phase is one
 cell, the cell above `y = -75 km` when that plane lies on a grid line. That is
 the cell JustRelax copies from its single fault vertex. Quadrature points in
 that cell carry the fault law; a mesh edge has no stress unknown of its own.
-With `cell_ratio`, the horizontal spacing stays `h_fault` (`n` cells). The
-graded mesh still places two cells of height `h_fault` around the plane, and
-only the upper one is the fault. Each cell farther away is `cell_ratio` times
-the one before it. `Wf` is the law's fault width `D`; the default is the fault
-cell height.
+With `cell_ratio`, the horizontal spacing stays uniform (`n` cells). The
+graded mesh places `fault_cells` cells of height `h_fault` on the fault.
+`fault_cells = 2` straddles the plane and keeps only the upper cell as the
+fault. `fault_cells = 1` puts that single cell on `[y_fault, y_fault + h_fault]`.
+Each cell farther away is `cell_ratio` times the one before it. `fault_band`
+instead places that many cells of height `h_fault` around the fault and then
+grows the outer cells up to `h_max`, with at most `ny_max` cells in `y`.
+`Wf` is the law's fault width `D`; the default is the fault cell height.
 Both phases share `η = 5e26 Pa·s`,
 `G = 30 GPa` and `ν = 0.25`.
 The state starts at `Ω = 40` in the host and `Ω = -1` on the fault. Friction
@@ -258,18 +261,38 @@ function herrendorfer_simple_shear(;
         Wf = nothing,
         cell_ratio = nothing,
         h_fault = 1000.0,
+        fault_cells::Integer = 2,
+        fault_band::Integer = 0,
+        h_max = 4000.0,
+        ny_max::Integer = 100,
     )
     x0, x1 = -75.0e3, 75.0e3
     y0, y1 = -150.0e3, 0.0
     y_fault = -75.0e3
-    if cell_ratio === nothing
+    fault_cells in (1, 2) || throw(ArgumentError("fault_cells must be 1 or 2"))
+    if fault_band > 0
+        h = float(h_fault)
+        y_vertices = fault_band_vertices(
+            y0, y1, y_fault, h; nband = Int(fault_band), h_max = float(h_max), ny_max = Int(ny_max),
+        )
+        nx = Int(n)
+        ny = length(y_vertices) - 1
+        model = cartesian_box_y(
+            (x0, x1, y0, y1), (nx, ny), y_vertices; isperiodic = (true, false),
+        )
+        y_lo = y_fault
+        y_hi = y_fault + h
+        width = Wf === nothing ? h : float(Wf)
+    elseif cell_ratio === nothing
         dy = (y1 - y0) / n
         y_lo, y_hi = _fault_cell_interval(y0, y_fault, dy, Int(n))
         model = cartesian_box((x0, x1, y0, y1), (n, n); isperiodic = (true, false))
         width = Wf === nothing ? dy : float(Wf)
     else
         h = float(h_fault)
-        y_vertices = fault_graded_vertices(y0, y1, y_fault, h; ratio = float(cell_ratio))
+        y_vertices = fault_cells == 1 ?
+            fault_cell_vertices(y0, y1, y_fault, h; ratio = float(cell_ratio)) :
+            fault_graded_vertices(y0, y1, y_fault, h; ratio = float(cell_ratio))
         nx = Int(n)
         ny = length(y_vertices) - 1
         model = cartesian_box_y(

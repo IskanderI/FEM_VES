@@ -74,7 +74,7 @@ function enable_markers!(
     labels = Gridap.Geometry.get_face_labeling(problem.model)
     if "free_surface" in labels.tag_to_name
         model = problem.model
-        surface = x -> mesh_surface_height(model, x[1])
+        surface = mesh_surface_sampler(model)
     end
     markers = MarkerSet(
         vertices, phase_at, length(problem.phases);

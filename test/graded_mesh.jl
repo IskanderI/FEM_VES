@@ -36,3 +36,31 @@ using Gridap.Geometry: get_node_coordinates
     solve_stokes!(small)
     @test mean_stress(small, 1, 2) ≈ 0.4 rtol = 1.0e-3
 end
+
+@testset "fault band mesh" begin
+    y = fault_band_vertices(-150.0e3, 0.0, -75.0e3, 250.0; nband = 11, h_max = 4000.0, ny_max = 100)
+    dy = diff(y)
+    fault = findfirst(value -> value ≈ -75.0e3, y)
+    @test y[1] ≈ -150.0e3
+    @test y[end] ≈ 0.0
+    @test length(dy) <= 100
+    @test all(dy .> 0)
+    @test maximum(dy) <= 4000.0 + 1.0e-8
+    @test all(dy[(fault - 5):(fault + 5)] .≈ 250.0)
+    @test dy[fault] ≈ 250.0
+    @test dy[fault - 6] > 250.0
+    @test dy[fault + 6] > 250.0
+    @test dy[1] <= 4000.0 + 1.0e-8
+    @test dy[end] <= 4000.0 + 1.0e-8
+
+    problem = herrendorfer_simple_shear(;
+        n = 600, degree = 2, Wf = 250.0, h_fault = 250.0, fault_band = 11, h_max = 4000.0, ny_max = 100,
+    )
+    nodes = vec(collect(get_node_coordinates(problem.model)))
+    ys = sort(unique(map(point -> point[2], nodes)))
+    xs = sort(unique(map(point -> point[1], nodes)))
+    @test ys ≈ y
+    @test length(xs) - 1 == 600
+    @test xs[2] - xs[1] ≈ 250.0
+    @test float(rate_state_element(problem.composites[2]).D.val) ≈ 250.0
+end

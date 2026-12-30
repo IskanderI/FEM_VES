@@ -51,6 +51,125 @@ function fault_graded_vertices(y0, y1, y_fault, h; ratio = 2.0)
     return y
 end
 
+"""
+    fault_cell_vertices(y0, y1, y_fault, h; ratio = 2)
+
+Vertical cell vertices on `[y0, y1]`. One cell of height `h` sits on
+`[y_fault, y_fault + h]`. Each cell farther from that band is `ratio` times
+the previous one, starting at `ratio * h`. Doubling stops when the next cell
+would pass `y0` or `y1`; that leftover is the outer cell.
+"""
+function fault_cell_vertices(y0, y1, y_fault, h; ratio = 2.0)
+    y0 < y_fault < y1 || throw(ArgumentError("the fault must lie inside the vertical interval"))
+    h > 0 || throw(ArgumentError("fault cell height must be positive"))
+    ratio > 1 || throw(ArgumentError("cell ratio must be greater than 1"))
+    y_hi = y_fault + h
+    y0 < y_fault && y_hi < y1 || throw(
+        ArgumentError("one fault cell of height $h does not fit in [$y0, $y1]"),
+    )
+    below = _geometric_widths(y_fault - y0, h * ratio, ratio)
+    above = _geometric_widths(y1 - y_hi, h * ratio, ratio)
+    y = Float64[y0]
+    for width in reverse(below)
+        push!(y, y[end] + width)
+    end
+    y[end] = y_fault
+    push!(y, y_hi)
+    for width in above
+        push!(y, y[end] + width)
+    end
+    y[end] = y1
+    return y
+end
+
+"""
+    fault_band_vertices(y0, y1, y_fault, h; nband = 11, h_max = 4000, ny_max = 100)
+
+Vertical cell vertices on `[y0, y1]`. `nband` cells of height `h` sit around
+the fault: `(nband - 1) ÷ 2` cells below `y_fault`, the fault cell on
+`[y_fault, y_fault + h]`, and the rest of the band above that. Outside the
+band the height grows geometrically up to `h_max` and then stays at most
+`h_max`. The smallest ratio that keeps the cell count at or below `ny_max`
+is used, so the growth stays as gradual as that limit allows.
+"""
+function fault_band_vertices(
+        y0, y1, y_fault, h;
+        nband::Integer = 11, h_max = 4000.0, ny_max::Integer = 100,
+    )
+    y0 < y_fault < y1 || throw(ArgumentError("the fault must lie inside the vertical interval"))
+    h > 0 || throw(ArgumentError("fault cell height must be positive"))
+    nband >= 1 || throw(ArgumentError("fault band needs at least one cell"))
+    h_max >= h || throw(ArgumentError("maximum cell size must be at least the fault cell"))
+    ny_max >= nband || throw(ArgumentError("ny_max must fit the fault band"))
+    n_below = (Int(nband) - 1) ÷ 2
+    n_above = Int(nband) - 1 - n_below
+    band_lo = y_fault - n_below * h
+    band_hi = y_fault + h + n_above * h
+    y0 < band_lo && band_hi < y1 || throw(
+        ArgumentError("a band of $nband cells of height $h does not fit in [$y0, $y1]"),
+    )
+    budget = Int(ny_max) - Int(nband)
+    span_below = band_lo - y0
+    span_above = y1 - band_hi
+    below, above = _band_outer_widths(span_below, span_above, h, float(h_max), budget)
+    y = Float64[y0]
+    for width in reverse(below)
+        push!(y, y[end] + width)
+    end
+    y[end] = band_lo
+    i_fault = length(y) + n_below
+    for _ in 1:nband
+        push!(y, y[end] + h)
+    end
+    y[i_fault] = y_fault
+    y[i_fault + 1] = y_fault + h
+    y[end] = band_hi
+    for width in above
+        push!(y, y[end] + width)
+    end
+    y[end] = y1
+    return y
+end
+
+function _band_outer_widths(span_below, span_above, h, h_max, budget)
+    budget >= 0 || throw(ArgumentError("ny_max is smaller than the fault band"))
+    for ratio in 1.02:0.005:2.5
+        below = _grow_then_cap(span_below, min(h * ratio, h_max), ratio, h_max)
+        above = _grow_then_cap(span_above, min(h * ratio, h_max), ratio, h_max)
+        length(below) + length(above) <= budget || continue
+        maximum(below; init = 0.0) <= h_max * (1 + 1.0e-12) || continue
+        maximum(above; init = 0.0) <= h_max * (1 + 1.0e-12) || continue
+        return below, above
+    end
+    throw(ArgumentError("no smooth grading fits in $budget outer cells with max size $h_max"))
+end
+
+"Geometric growth from `first` up to `h_max`, then equal cells of size at most `h_max`."
+function _grow_then_cap(span, first, ratio, h_max)
+    span <= 0 && return Float64[]
+    widths = Float64[]
+    left = float(span)
+    height = float(first)
+    while left > h_max + 1.0e-9 && height < h_max - 1.0e-12
+        cell = min(height, left)
+        if left - cell <= 1.0e-9
+            push!(widths, left)
+            return widths
+        end
+        push!(widths, cell)
+        left -= cell
+        height = min(height * ratio, h_max)
+    end
+    append!(widths, _equal_fill(left, h_max))
+    return widths
+end
+
+function _equal_fill(span, h_max)
+    span <= 1.0e-12 && return Float64[]
+    n = max(1, ceil(Int, span / h_max - 1.0e-12))
+    return fill(span / n, n)
+end
+
 "Heights `first, first*ratio, first*ratio^2, …`, then whatever is left of `span`."
 function _geometric_widths(span, first, ratio)
     span > first || throw(ArgumentError("graded interval is shorter than the first cell"))

@@ -82,7 +82,7 @@ function surface_marker_vertices(model; ny = nothing, nx = nothing)
     return (xs, ys)
 end
 
-function mesh_surface_height(model, x::Real)
+function mesh_surface_polyline(model)
     labels = Gridap.Geometry.get_face_labeling(model)
     coords = collect(Gridap.Geometry.get_node_coordinates(model))
     if "free_surface" in labels.tag_to_name
@@ -99,17 +99,30 @@ function mesh_surface_height(model, x::Real)
                 union!(ids, Int.(faces[face]))
             end
         end
-        isempty(ids) || return _polyline_height(coords, ids, x)
+        if !isempty(ids)
+            xs = Float64[coords[i][1] for i in ids]
+            hs = Float64[coords[i][end] for i in ids]
+            order = sortperm(xs)
+            return xs[order], hs[order]
+        end
     end
-    return maximum(Float64(point[end]) for point in coords)
+    top = maximum(Float64(point[end]) for point in coords)
+    xmin = minimum(Float64(point[1]) for point in coords)
+    xmax = maximum(Float64(point[1]) for point in coords)
+    return [xmin, xmax], [top, top]
 end
 
-function _polyline_height(coords, ids, x)
-    xs = Float64[coords[i][1] for i in ids]
-    hs = Float64[coords[i][end] for i in ids]
-    order = sortperm(xs)
-    xs = xs[order]
-    hs = hs[order]
+function mesh_surface_height(model, x::Real)
+    xs, hs = mesh_surface_polyline(model)
+    return _polyline_height(xs, hs, x)
+end
+
+function mesh_surface_sampler(model)
+    xs, hs = mesh_surface_polyline(model)
+    return x -> _polyline_height(xs, hs, x isa Real ? Float64(x) : Float64(x[1]))
+end
+
+function _polyline_height(xs, hs, x)
     x = clamp(Float64(x), xs[1], xs[end])
     i = clamp(searchsortedlast(xs, x), 1, length(xs) - 1)
     t = xs[i + 1] == xs[i] ? 0.0 : (x - xs[i]) / (xs[i + 1] - xs[i])

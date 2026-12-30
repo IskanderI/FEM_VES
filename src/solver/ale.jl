@@ -193,6 +193,11 @@ function surface_height(problem::StokesProblem, x::Real)
     return _height_on_polyline(xs, hs, x)
 end
 
+function surface_height_sampler(problem::StokesProblem)
+    xs, hs = _surface_polyline(problem)
+    return x -> _height_on_polyline(xs, hs, x)
+end
+
 function _surface_polyline(problem::StokesProblem)
     state = problem.ale_state
     state === nothing && throw(ArgumentError("ALE is not enabled on this problem"))
@@ -240,9 +245,10 @@ function stick_surface_markers!(problem::StokesProblem; previous_height = nothin
     markers = problem.markers
     markers === nothing && return nothing
     height_at = if problem.ale_state !== nothing
-        x -> surface_height(problem, x)
+        surface_height_sampler(problem)
     else
-        x -> mesh_surface_height(problem.model, x)
+        sampler = mesh_surface_sampler(problem.model)
+        x -> sampler(x)
     end
     markers.surface = x -> height_at(x[1])
     _snap_surface_markers!(markers, height_at, previous_height)

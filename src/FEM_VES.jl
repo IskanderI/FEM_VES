@@ -45,6 +45,7 @@ include("mesh/brick.jl")
 include("mesh/rotated.jl")
 include("mesh/polygon.jl")
 include("mesh/prism.jl")
+include("mesh/subduction.jl")
 include("fe/spaces.jl")
 include("physics/maxwell.jl")
 include("physics/plasticity.jl")
@@ -68,12 +69,24 @@ include("coupling/prism.jl")
 include("coupling/surface_prism.jl")
 include("coupling/shear3d.jl")
 include("model/problems.jl")
+include("model/subduction.jl")
 include("io/setup.jl")
 include("io/output.jl")
 include("io/run.jl")
 
-export cartesian_box,
+export     cartesian_box,
     fault_graded_vertices,
+    fault_cell_vertices,
+    fault_band_vertices,
+    stretched_vertices,
+    subduction_setup_mesh,
+    subduction_target_size,
+    subduction_phase,
+    subduction_temperature,
+    subduction_rheology,
+    subduction_viscosity,
+    subduction_linear_viscosities,
+    subduction_problem,
     tag_box_free_slip!,
     taylor_hood_spaces,
     PhaseProperties,
