@@ -27,7 +27,7 @@ function refresh_marker_quadrature!(problem::StokesProblem)
     project_phase_ratios!(markers)
     dt = problem.dt
     D = num_cell_dims(problem.model)
-    for cell in eachindex(problem.coords)
+    for cell in owned_cells(length(problem.coords))
         xs = problem.coords[cell]
         for q in eachindex(xs)
             x = ntuple(d -> Float64(xs[q][d]), D)
@@ -35,17 +35,32 @@ function refresh_marker_quadrature!(problem::StokesProblem)
             problem.ratio_q[cell][q] = ratios
             problem.phase_q[cell][q] = majority_phase(ratios)
             phase = mixed_phase(problem.phases, ratios)
-            problem.ρ_q[cell][q] = phase.ρ
-            if problem.η_q !== nothing && !(problem.plastic || problem.rsf)
+            id = problem.phase_q[cell][q]
+            problem.ρ_q[cell][q] = problem.thermal === nothing ? phase.ρ :
+                material_density(problem.materials[id]; T = problem.T_q[cell][q], P = 0.0)
+            if problem.η_q !== nothing && !(problem.plastic || problem.rsf || problem.creep)
                 problem.η_q[cell][q] = effective_viscosity(phase.η, phase.G, dt)
             end
         end
     end
+    sync_owned_cells!(problem.ρ_q)
+    problem.phase_q !== nothing && _sync_owned_ints!(problem.phase_q)
     problem.ρ_field = CellField(map(QPointField, problem.ρ_q), problem.Ω, PhysicalDomain())
     if problem.η_q !== nothing
         problem.η_field = CellField(map(QPointField, problem.η_q), problem.Ω, PhysicalDomain())
     end
+    problem.creep && refresh_creep!(problem)
     return nothing
+end
+
+function _sync_owned_ints!(cells::Vector{Vector{Int}})
+    mpi_nprocs() <= 1 && return cells
+    packed = [Float64.(cell) for cell in cells]
+    sync_owned_cells!(packed)
+    for cell in eachindex(cells)
+        cells[cell] .= Int.(packed[cell])
+    end
+    return cells
 end
 
 """

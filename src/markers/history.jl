@@ -89,7 +89,15 @@ function update_marker_history!(problem::StokesProblem)
         phase = problem.phases[phase_id]
         εq = strain(x)
         τ_old = _voigt_tensor(_marker_stress(markers, ip, I))
-        trial = maxwell_stress(εq, τ_old, phase.η, phase.G, dt)
+        η = phase.η
+        if problem.creep
+            T = problem.thermal === nothing ? problem.T_ref : Float64(problem.thermal.Th(x))
+            η = creep_viscosity(
+                problem.materials[phase_id], strain_invariant(εq);
+                T, P = Float64(pressure(x)),
+            )
+        end
+        trial = maxwell_stress(εq, τ_old, η, phase.G, dt)
         if problem.plastic
             correction = drucker_prager_return(trial, Float64(pressure(x)), phase, dt)
             trial = correction.α * trial

@@ -25,9 +25,9 @@ Assemble the Maxwell–Stokes step from the current quadrature stress and solve
 the saddle with one PETSc `KSP`. Its preconditioner is a Schur fieldsplit. The
 pressure block of that preconditioner is the viscosity-weighted mass matrix
 `∫ p q / η dΩ`. The velocity block and that mass matrix are factored directly.
-Inertia stays in the velocity block. Plasticity and rate-and-state use
-PETSc's Picard iteration (`SNESSetPicard`) around the same `KSP`. The
-viscosity is lagged, not differentiated.
+Inertia stays in the velocity block. Plasticity, rate-and-state, and live
+creep use PETSc's Picard iteration (`SNESSetPicard`) around the same `KSP`.
+The viscosity is lagged, not differentiated.
 
 The velocity and pressure are stored on `problem`. With `commit = true` the
 quadrature stress is advanced by one Maxwell step. `commit = false` leaves that
@@ -35,8 +35,8 @@ history unchanged, so a coupling iteration can resolve the same step. Pass a
 `StokesTimer` to accumulate assembly and solve times. `petsc_log_view` turns on
 PETSc `-log_view` at the first PETSc initialization. `rtol` is the relative
 residual of the linear solve. `picard_stol` is the relative velocity change
-that stops a plastic or rate-and-state iteration, and `picard_maxit` is its
-iteration cap.
+that stops a plastic, rate-and-state, or creep iteration, and `picard_maxit`
+is its iteration cap.
 """
 function solve_stokes!(
         problem::StokesProblem;
@@ -56,9 +56,12 @@ function solve_stokes!(
     _PICARD_MAXIT[] = Int(picard_maxit)
     try
         problem.markers !== nothing && refresh_marker_quadrature!(problem)
+        problem.thermal !== nothing && refresh_density!(problem)
         if problem.rsf
             _nonlinear!(problem, rtol, commit ? (_ -> _store_rate_state!(problem, problem.uh)) : nothing)
         elseif problem.plastic
+            _nonlinear!(problem, rtol, commit ? (_ -> _commit_step!(problem)) : nothing)
+        elseif problem.creep
             _nonlinear!(problem, rtol, commit ? (_ -> _commit_step!(problem)) : nothing)
         else
             _add_time!(timer, :refresh, @elapsed refresh_history!(problem))
@@ -66,6 +69,7 @@ function solve_stokes!(
             timer isa StokesTimer && (timer.linear_solves += 1)
             commit && _add_time!(timer, :stress, @elapsed _commit_step!(problem))
         end
+        commit && problem.thermal !== nothing && solve_temperature!(problem)
     finally
         _ACTIVE_TIMER[] = nothing
         _PICARD_STOL[] = previous_stol
@@ -104,7 +108,7 @@ end
 const _η_floor = 1.0e-30
 
 function _inverse_viscosity(problem)
-    if problem.plastic || problem.rsf || problem.markers !== nothing
+    if problem.plastic || problem.rsf || problem.creep || problem.markers !== nothing
         cells = [inv.(max.(ηc, _η_floor)) for ηc in problem.η_q]
         return CellField(map(QPointField, cells), problem.Ω, PhysicalDomain())
     end

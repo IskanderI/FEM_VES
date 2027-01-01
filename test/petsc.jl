@@ -50,6 +50,20 @@ end
     @test sqrt(velocity ⋅ velocity) < 1.0e-8
     @test isfinite(sample_pressure(unstructured, (0.5, 0.5)))
 
+    mantle = SetMaterialParams(;
+        Phase = 1,
+        Density = ConstantDensity(; ρ = 3300.0),
+        Gravity = ConstantGravity(; g = 9.81),
+        CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0e21),)),
+    )
+    hydrostatic = StokesProblem(
+        cartesian_box((0.0, 1.0e6, 0.0, 1.0e6), (4, 4)),
+        (mantle,), _ -> 1, _ -> VectorValue(0.0, 0.0); dt = 1.0e10,
+    )
+    solve_stokes!(hydrostatic)
+    @test sqrt(sample_velocity(hydrostatic, (5.0e5, 5.0e5)) ⋅ sample_velocity(hydrostatic, (5.0e5, 5.0e5))) < 1.0e-12
+    @test sample_pressure(hydrostatic, (5.0e5, 1.0e5)) > sample_pressure(hydrostatic, (5.0e5, 9.0e5))
+
     split = rectangle_split(8; x = (0.25, 0.75), y = (0.25, 0.75))
     function framed(traction)
         framed_problem = StokesProblem(

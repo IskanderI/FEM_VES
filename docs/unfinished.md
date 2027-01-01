@@ -1,7 +1,8 @@
 # Unfinished features
 
 This file is the working plan for features that are still open. Accepted
-results and current limits stay in `docs/coupling.md`.
+results and current limits stay in `docs/coupling.md`. The pTatin3D gap and
+the implementation order are in `docs/ptatin_plan.md`.
 
 ## Inclined plastic coupling after yield
 

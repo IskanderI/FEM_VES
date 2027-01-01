@@ -97,6 +97,12 @@ function fem_vtk_fields(problem; velocity = problem.uh)
         "tauII" => Operation(_epsII_value)(stress),
     )
     problem.ph === nothing || (fields["pressure"] = problem.ph)
+    problem.thermal === nothing || (fields["temperature"] = problem.thermal.Th)
+    if problem.η_q !== nothing
+        η_mean = [sum(cell) / length(cell) for cell in problem.η_q]
+        space = FESpace(problem.model, ReferenceFE(lagrangian, Float64, 0); conformity = :L2)
+        fields["viscosity"] = FEFunction(space, η_mean)
+    end
     return fields
 end
 

@@ -8,7 +8,7 @@ Stokes residual and a Jacobian. `solve_stokes!` assembles that operator with
 PETSc's distributed COO format and solves it with one `KSP`: a Schur fieldsplit
 whose pressure preconditioner is the viscosity-weighted mass matrix
 ∫ p q / η dΩ. The velocity block and that mass matrix are factored directly.
-Plasticity and rate-and-state use PETSc's Picard iteration (`SNESSetPicard`) around the same `KSP`.
+Plasticity, rate-and-state, and live creep use PETSc's Picard iteration (`SNESSetPicard`) around the same `KSP`.
 
 Stress from the previous time step is stored at Gauss points. The mesh enters
 only as a Gridap `DiscreteModel`, so a later body-fitted mesh can replace the
@@ -38,6 +38,8 @@ using Statistics
 using Gridap.CellData: Interpolable
 using Gridap.CellData: KDTreeSearch
 
+include("coupling/mpi.jl")
+include("physics/creep.jl")
 include("model/materials.jl")
 include("mesh/cartesian.jl")
 include("mesh/rectangle.jl")
@@ -51,6 +53,7 @@ include("physics/maxwell.jl")
 include("physics/plasticity.jl")
 include("physics/ratestate.jl")
 include("physics/stokes.jl")
+include("physics/energy.jl")
 include("markers/markers.jl")
 include("markers/project.jl")
 include("markers/advect.jl")
@@ -61,7 +64,6 @@ include("solver/petsc.jl")
 include("solver/solve.jl")
 include("solver/ale.jl")
 include("solver/quadsample.jl")
-include("coupling/mpi.jl")
 include("coupling/nested2d.jl")
 include("coupling/nested3d.jl")
 include("solver/hexsample.jl")
@@ -131,6 +133,12 @@ export     cartesian_box,
     herrendorfer_simple_shear,
     adapt_rate_state_dt!,
     rate_state_creep_viscosity,
+    live_creep,
+    creep_viscosity,
+    strain_invariant,
+    material_density,
+    enable_temperature!,
+    solve_temperature!,
     stress_invariant,
     drucker_prager_return,
     solve_rotated_coupling,
@@ -174,7 +182,8 @@ export     cartesian_box,
     mpi_nprocs,
     mpi_root,
     mpi_bcast!,
-    ensure_mpi!
+    ensure_mpi!,
+    owned_cells
 
 # Filled by the optional JustRelax extension.
 justrelax_loaded() = false

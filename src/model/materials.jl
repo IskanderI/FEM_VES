@@ -19,11 +19,11 @@ struct PhaseProperties
     Kb::Float64
 end
 
-function PhaseProperties(material)
+function PhaseProperties(material; T_ref = 1600.0)
     plastic = drucker_prager(material)
     return PhaseProperties(
-        float(compute_density(material.Density[1])),
-        linear_viscosity(material),
+        material_density(material; T = T_ref, P = 0.0),
+        linear_viscosity(material; T = T_ref),
         shear_modulus(material),
         float(compute_gravity(material.Gravity[1])),
         plastic !== nothing,
@@ -53,11 +53,12 @@ function drucker_prager(material)
     return found
 end
 
-function linear_viscosity(material)
+function linear_viscosity(material; T = 1600.0, P = 0.0, εII = 1.0e-15)
     for element in material.CompositeRheology[1].elements
         element isa LinearViscous && return float(element.η.val)
     end
-    error("FEM_VES needs a LinearViscous element in the composite rheology")
+    live_creep(material) && return creep_viscosity(material, εII; T, P)
+    error("FEM_VES needs a LinearViscous element or a live creep law in the composite rheology")
 end
 
 function shear_modulus(material)

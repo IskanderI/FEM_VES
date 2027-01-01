@@ -55,6 +55,11 @@ compare_shear_band/   accepted 2D shear-band benchmarks
 compare_3d/           accepted 3D shear-band results
 ```
 
+Live creep reads GeoParams diffusion, dislocation, and composite laws.
+Viscosity then depends on temperature, pressure, and strain rate. Temperature
+is a Q1 field: implicit Euler advection-diffusion with streamline
+stabilisation. Density follows the GeoParams density law at that temperature.
+
 Rate-and-state friction uses one state per cell. On the Herrendörfer fault
 that means one state per column, the same idea as one JustRelax vertex on
 the fault line. The cell keeps one `Ω`, one slip rate, and one viscosity.
@@ -93,4 +98,5 @@ julia --project=environments/coupled test/justrelax_surface3d.jl
 ```
 
 See `docs/coupling.md` for the exchange, the hybrid plastic load, and the
-current limitations. Open work is listed in `docs/unfinished.md`.
+current limitations. Open work is listed in `docs/unfinished.md`. The
+pTatin3D feature order is in `docs/ptatin_plan.md`.

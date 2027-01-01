@@ -1,6 +1,8 @@
 # Gridap integrates owned cells and boundary facets. PETSc sums those entries
 # into one Stokes matrix and the viscosity-weighted pressure mass Mp, then a
-# Schur KSP solves the saddle. A nonlinear step uses SNESSetPicard on that KSP.
+# Schur KSP solves the saddle. Continuity rows and Mp are scaled by the largest
+# viscosity so mantle-scale pivots stay factorable. A nonlinear step uses
+# SNESSetPicard on that KSP.
 
 using MPI
 using PETSc
@@ -351,6 +353,10 @@ function _schur_options(solver, rtol)
         fieldsplit_pressure_ksp_type = "preonly",
         fieldsplit_pressure_pc_type = "cholesky",
         fieldsplit_pressure_pc_factor_mat_solver_type = solver,
+        # Mp = ∫ q p / η. Mantle viscosities make those pivots small enough
+        # that the factorisation needs a lower absolute zero-pivot threshold.
+        fieldsplit_velocity_pc_factor_zeropivot = 1.0e-50,
+        fieldsplit_pressure_pc_factor_zeropivot = 1.0e-50,
     )
 end
 
@@ -384,6 +390,7 @@ function _direct_block!(ksp, solver)
     PETSc.set_type!(ksp, :preonly)
     PETSc.set_type!(sub, :cholesky)
     PETSc.LibPETSc.PCFactorSetMatSolverType(lib, sub, solver)
+    PETSc.LibPETSc.PCFactorSetZeroPivot(lib, sub, 1.0e-50)
     atype = PETSc.LibPETSc.MatGetType(lib, A)
     occursin("aij", atype) && PETSc.LibPETSc.KSPSetUp(lib, ksp)
     return nothing
@@ -566,7 +573,7 @@ function _build_cache(problem, key, rtol)
     Mp = _aij(lib, comm, length(pressure_idx), np)
     b = _vec(lib, comm, N, nloc)
     x = _vec(lib, comm, N, nloc)
-    nonlinear = problem.plastic || problem.rsf
+    nonlinear = problem.plastic || problem.rsf || problem.creep
     snes = r = nothing
     if nonlinear
         snes = PETSc.SNES(lib, comm;
@@ -712,9 +719,44 @@ function _numeric!(cache, problem, stokes, mass)
     _pad!(cache.cooM)
     refill || _preallocate!(cache)
     cache.numeric = true
+    η_ref = _stokes_viscosity_scale(problem)
+    _scale_stokes_coo!(cache, problem, η_ref)
     _commit!(cache, refill)
     _add_nodal_force!(problem, cache)
     return cache
+end
+
+"Largest effective viscosity, used to keep mantle-scale Stokes pivots near one."
+function _stokes_viscosity_scale(problem)
+    η_max = 0.0
+    dt = problem.dt
+    if problem.η_q !== nothing
+        for cell in problem.η_q, η in cell
+            η_max = max(η_max, Float64(η))
+        end
+    else
+        for phase in problem.phases
+            η_max = max(η_max, effective_viscosity(phase.η, phase.G, dt))
+        end
+    end
+    return max(mpi_max(η_max), 1.0)
+end
+
+function _scale_stokes_coo!(cache, problem, η_ref)
+    η_ref == 1 && return nothing
+    nu = num_free_dofs(problem.trial[1])
+    # Scale continuity rows by η_ref. The Schur complement and Mp then both
+    # sit near the mesh volume, while velocity and pressure stay physical.
+    for k in eachindex(cache.cooA.I)
+        row = cache.cooA.I[k]
+        row >= nu && (cache.cooA.V[k] *= η_ref)
+    end
+    for k in eachindex(cache.cooB.I)
+        row = cache.cooB.I[k]
+        row >= nu && (cache.cooB.V[k] *= η_ref)
+    end
+    cache.cooM.V .*= η_ref
+    return nothing
 end
 
 function _prepare!(problem, rtol)
@@ -753,6 +795,8 @@ function _refresh_operator!(problem, cache, x)
             refresh_rate_state!(problem)
         elseif problem.plastic
             refresh_plastic!(problem)
+        elseif problem.creep
+            refresh_creep!(problem)
         end
     end
     _timed(:assembly) do

@@ -354,6 +354,7 @@ function move_ale!(problem::StokesProblem)
         new_grid, topology, get_face_labeling(problem.model),
     )
     _rebuild_ale_spaces!(problem)
+    rebind_temperature!(problem)
     if problem.markers === nothing
         _remap_eulerian_history!(problem, old_coords, old_τ)
     else
@@ -372,8 +373,9 @@ function _refresh_ale_quadrature!(problem::StokesProblem)
     problem.ph = nothing
     refresh_history!(problem)
     problem.plastic && refresh_plastic!(problem)
+    problem.creep && refresh_creep!(problem)
     problem.τ_rhs_field = CellField(map(QPointField, problem.τ_rhs), problem.Ω, PhysicalDomain())
-    if problem.plastic && problem.η_q !== nothing
+    if (problem.plastic || problem.creep) && problem.η_q !== nothing
         problem.η_field = CellField(map(QPointField, problem.η_q), problem.Ω, PhysicalDomain())
     end
     problem.uh = held_u

@@ -60,6 +60,11 @@ mutable struct StokesProblem{D, F}
     ale::Bool
     ale_state
     nodal_force
+    materials
+    creep::Bool
+    T_ref::Float64
+    T_q
+    thermal
 end
 
 function StokesProblem(
@@ -79,6 +84,8 @@ function StokesProblem(
         P_confining::Real = 0.0,
         viscosity_cutoff::NTuple{2, Real} = (-Inf, Inf),
         markers = nothing,
+        temperature = nothing,
+        T_ref::Real = 1600.0,
     )
     D = num_cell_dims(model)
     trial, test = taylor_hood_spaces(
@@ -91,13 +98,18 @@ function StokesProblem(
     dΩ = Measure(Ω, degree)
     points = get_cell_points(dΩ)
     coords = collect(get_physical_coordinate(Ω)(points))
-    phases = PhaseProperties[PhaseProperties(material) for material in materials]
+    materials = collect(materials)
+    phases = PhaseProperties[PhaseProperties(material; T_ref) for material in materials]
     composites = [rate_state_composite(material) for material in materials]
     plastic = any(phase -> phase.plastic, phases)
     rsf = any(!isnothing, composites)
+    creep = any(live_creep, materials)
     rsf && plastic && error("a phase cannot combine Drucker–Prager plasticity with rate-and-state friction")
+    creep && rsf && error("live creep and rate-and-state friction are not combined yet")
+    creep && plastic && error("live creep and Drucker–Prager plasticity are not combined yet")
     τ, τ_rhs, τ_rhs_field = _allocate_history(Ω, coords)
-    η_q, η_field = (plastic || rsf) ? _allocate_viscosity(Ω, coords) : (nothing, nothing)
+    η_q, η_field = (plastic || rsf || creep) ? _allocate_viscosity(Ω, coords) : (nothing, nothing)
+    T_q = _allocate_temperature(coords, float(T_ref))
     Ω_q, b_q, Vp_q = rsf ?
         _rate_state_fields(coords, phase_at, composites, state_init, b_profiles) :
         (nothing, nothing, nothing)
@@ -113,9 +125,20 @@ function StokesProblem(
         float(viscosity_cutoff[1]), float(viscosity_cutoff[2]), Inf, 0.0,
         nothing, nothing, nothing, nothing, nothing,
         udiri, false, nothing, nothing,
+        materials, creep, float(T_ref), T_q, nothing,
     )
     markers === nothing || markers === false || _attach_markers!(problem, markers)
+    temperature === nothing || enable_temperature!(problem; temperature)
+    creep && refresh_creep!(problem)
     return problem
+end
+
+function _allocate_temperature(coords, T_ref)
+    T_q = Vector{Vector{Float64}}(undef, length(coords))
+    for cell in eachindex(coords)
+        T_q[cell] = fill(T_ref, length(coords[cell]))
+    end
+    return T_q
 end
 
 function _attach_markers!(problem, markers)
@@ -279,7 +302,7 @@ function stokes_forms(problem::StokesProblem)
     dt = problem.dt
     D = num_cell_dims(problem.model)
     # A plastic step replaces this with the return-mapped viscosity α η_ve.
-    η_of = if problem.plastic || problem.rsf || problem.markers !== nothing
+    η_of = if problem.plastic || problem.rsf || problem.creep || problem.markers !== nothing
         problem.η_field
     else
         CellField(Ω) do x
@@ -287,7 +310,7 @@ function stokes_forms(problem::StokesProblem)
             return effective_viscosity(phase.η, phase.G, dt)
         end
     end
-    force = if problem.markers !== nothing
+    force = if problem.ρ_field !== nothing
         g = problem.phases[1].g
         Operation(ρ -> body_force_density(ρ, g, Val(D)))(problem.ρ_field)
     else
@@ -301,7 +324,7 @@ function stokes_forms(problem::StokesProblem)
     inv_dt = problem.inertia && isfinite(dt) && dt > 0 ? inv(dt) : 0.0
     ρ_dt = u_old = nothing
     if !iszero(inv_dt)
-        ρ_dt = if problem.markers !== nothing
+        ρ_dt = if problem.ρ_field !== nothing
             Operation(ρ -> ρ * inv_dt)(problem.ρ_field)
         else
             CellField(Ω) do x
@@ -336,22 +359,24 @@ end
 "Write `(η_ve / (G dt)) τ` into the quadrature array consumed by the linear form."
 function refresh_history!(problem::StokesProblem)
     dt = problem.dt
-    for cell in eachindex(problem.τ)
+    for cell in owned_cells(length(problem.τ))
         xs = problem.coords[cell]
         for q in eachindex(problem.τ[cell])
             phase = _quad_phase(problem, cell, q)
             problem.τ_rhs[cell][q] = history_factor(phase.η, phase.G, dt) * problem.τ[cell][q]
         end
     end
+    sync_owned_cells!(problem.τ_rhs)
     return nothing
 end
 
 "Replace the stored stress with the Maxwell update of the solved strain rate."
 function update_stress!(problem::StokesProblem, uh)
     problem.plastic && return _store_plastic_stress!(problem, uh)
+    problem.creep && return _store_creep_stress!(problem, uh)
     strains = collect(ε(uh)(problem.points))
     dt = problem.dt
-    for cell in eachindex(problem.τ)
+    for cell in owned_cells(length(problem.τ))
         xs = problem.coords[cell]
         for q in eachindex(problem.τ[cell])
             phase = _quad_phase(problem, cell, q)
@@ -360,6 +385,7 @@ function update_stress!(problem::StokesProblem, uh)
             )
         end
     end
+    sync_owned_cells!(problem.τ)
     return nothing
 end
 
@@ -368,7 +394,7 @@ function refresh_plastic!(problem::StokesProblem)
     dt = problem.dt
     strains = problem.uh === nothing ? nothing : collect(ε(problem.uh)(problem.points))
     pressures = problem.ph === nothing ? nothing : collect(problem.ph(problem.points))
-    for cell in eachindex(problem.τ)
+    for cell in owned_cells(length(problem.τ))
         xs = problem.coords[cell]
         for q in eachindex(problem.τ[cell])
             phase = _quad_phase(problem, cell, q)
@@ -382,6 +408,8 @@ function refresh_plastic!(problem::StokesProblem)
             problem.τ_rhs[cell][q] = factor * problem.τ[cell][q]
         end
     end
+    sync_owned_cells!(problem.η_q)
+    sync_owned_cells!(problem.τ_rhs)
     return nothing
 end
 
@@ -395,7 +423,7 @@ function refresh_rate_state!(problem::StokesProblem)
     dt = problem.dt
     strains = problem.uh === nothing ? nothing : collect(ε(problem.uh)(problem.points))
     pressures = problem.ph === nothing ? nothing : collect(problem.ph(problem.points))
-    for cell in eachindex(problem.τ)
+    for cell in owned_cells(length(problem.τ))
         xs = problem.coords[cell]
         if problem.markers === nothing
             phase = _quad_phase(problem, cell, 1)
@@ -422,6 +450,8 @@ function refresh_rate_state!(problem::StokesProblem)
             problem.τ_rhs[cell][q] = history_factor(η_creep, phase.G, dt) * problem.τ[cell][q]
         end
     end
+    sync_owned_cells!(problem.η_q)
+    sync_owned_cells!(problem.τ_rhs)
     return nothing
 end
 
@@ -446,7 +476,7 @@ function _store_rate_state!(problem::StokesProblem, uh)
     dt = problem.dt
     dt_rsf = Inf
     Vp_max = 0.0
-    for cell in eachindex(problem.τ)
+    for cell in owned_cells(length(problem.τ))
         xs = problem.coords[cell]
         if problem.markers === nothing
             phase = _quad_phase(problem, cell, 1)
@@ -491,8 +521,12 @@ function _store_rate_state!(problem::StokesProblem, uh)
             Vp_max = max(Vp_max, step.Vp)
         end
     end
-    problem.dt_rsf = dt_rsf
-    problem.Vp_max = Vp_max
+    sync_owned_cells!(problem.τ)
+    sync_owned_cells!(problem.η_q)
+    sync_owned_cells!(problem.Ω_q)
+    sync_owned_cells!(problem.Vp_q)
+    problem.dt_rsf = mpi_min(dt_rsf)
+    problem.Vp_max = mpi_max(Vp_max)
     return nothing
 end
 
@@ -539,7 +573,7 @@ function _store_plastic_stress!(problem::StokesProblem, uh)
     strains = collect(ε(uh)(problem.points))
     pressures = collect(problem.ph(problem.points))
     dt = problem.dt
-    for cell in eachindex(problem.τ)
+    for cell in owned_cells(length(problem.τ))
         xs = problem.coords[cell]
         for q in eachindex(problem.τ[cell])
             phase = _quad_phase(problem, cell, q)
@@ -550,6 +584,100 @@ function _store_plastic_stress!(problem::StokesProblem, uh)
             problem.τ[cell][q] = correction.α * trial
         end
     end
+    sync_owned_cells!(problem.τ)
+    return nothing
+end
+
+"Creep viscosity and Maxwell history at the current temperature and strain rate."
+function refresh_creep!(problem::StokesProblem)
+    problem.creep || return nothing
+    dt = problem.dt
+    strains = problem.uh === nothing ? nothing : collect(ε(problem.uh)(problem.points))
+    pressures = problem.ph === nothing ? nothing : collect(problem.ph(problem.points))
+    if problem.η_q === nothing
+        problem.η_q, problem.η_field = _allocate_viscosity(problem.Ω, problem.coords)
+    end
+    for cell in owned_cells(length(problem.τ))
+        for q in eachindex(problem.τ[cell])
+            id = _quad_phase_id(problem, cell, q)
+            phase = _quad_phase(problem, cell, q)
+            εq = strains === nothing ? zero(problem.τ[cell][q]) : strains[cell][q]
+            dynamic = pressures === nothing ? 0.0 : pressures[cell][q]
+            η_creep = creep_viscosity(
+                problem.materials[id], strain_invariant(εq);
+                T = problem.T_q[cell][q],
+                P = _creep_pressure(problem, dynamic),
+            )
+            η_creep = clamp(η_creep, problem.η_min, problem.η_max)
+            η_ve = effective_viscosity(η_creep, phase.G, dt)
+            problem.η_q[cell][q] = η_ve
+            problem.τ_rhs[cell][q] = history_factor(η_creep, phase.G, dt) * problem.τ[cell][q]
+        end
+    end
+    sync_owned_cells!(problem.η_q)
+    sync_owned_cells!(problem.τ_rhs)
+    problem.η_field = CellField(map(QPointField, problem.η_q), problem.Ω, PhysicalDomain())
+    problem.τ_rhs_field = CellField(map(QPointField, problem.τ_rhs), problem.Ω, PhysicalDomain())
+    refresh_density!(problem)
+    return nothing
+end
+
+function _store_creep_stress!(problem::StokesProblem, uh)
+    strains = collect(ε(uh)(problem.points))
+    pressures = collect(problem.ph(problem.points))
+    dt = problem.dt
+    for cell in owned_cells(length(problem.τ))
+        for q in eachindex(problem.τ[cell])
+            id = _quad_phase_id(problem, cell, q)
+            phase = _quad_phase(problem, cell, q)
+            εq = strains[cell][q]
+            η_creep = creep_viscosity(
+                problem.materials[id], strain_invariant(εq);
+                T = problem.T_q[cell][q],
+                P = _creep_pressure(problem, pressures[cell][q]),
+            )
+            η_creep = clamp(η_creep, problem.η_min, problem.η_max)
+            η_ve = effective_viscosity(η_creep, phase.G, dt)
+            trial = trial_rate(εq, problem.τ[cell][q], phase.G, dt)
+            problem.τ[cell][q] = 2 * η_ve * trial
+            problem.η_q[cell][q] = η_ve
+        end
+    end
+    sync_owned_cells!(problem.τ)
+    sync_owned_cells!(problem.η_q)
+    return nothing
+end
+
+function _quad_phase_id(problem::StokesProblem, cell, q)
+    problem.markers === nothing && return problem.phase_at(problem.coords[cell][q])
+    return problem.phase_q[cell][q]
+end
+
+function _creep_pressure(problem, dynamic)
+    return max(problem.P_confining + float(dynamic), 0.0)
+end
+
+"Density at the current temperature. Markers keep their own projected density."
+function refresh_density!(problem::StokesProblem)
+    problem.thermal === nothing && problem.markers === nothing && return nothing
+    problem.markers !== nothing && return nothing
+    pressures = problem.ph === nothing ? nothing : collect(problem.ph(problem.points))
+    if problem.ρ_q === nothing
+        problem.ρ_q = [zeros(length(cell)) for cell in problem.coords]
+    end
+    for cell in owned_cells(length(problem.coords))
+        for q in eachindex(problem.coords[cell])
+            id = problem.phase_at(problem.coords[cell][q])
+            dynamic = pressures === nothing ? 0.0 : pressures[cell][q]
+            problem.ρ_q[cell][q] = material_density(
+                problem.materials[id];
+                T = problem.T_q[cell][q],
+                P = _creep_pressure(problem, dynamic),
+            )
+        end
+    end
+    sync_owned_cells!(problem.ρ_q)
+    problem.ρ_field = CellField(map(QPointField, problem.ρ_q), problem.Ω, PhysicalDomain())
     return nothing
 end
 
