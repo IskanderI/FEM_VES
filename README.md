@@ -35,7 +35,7 @@ exports `solve_series_τII`. That pin is machine-local; see
 | `justrelax` | FEM_VES frame and JustRelax inner block |
 
 `problem` is `shear_band`, `rectangle`, `rotated`, `brick`, `prism`,
-`sinking_inclusion`, or `simple_shear`.
+`sinking_inclusion`, `simple_shear`, `thermal_convection`, or `subduction`.
 
 ## Layout
 
@@ -56,9 +56,13 @@ compare_3d/           accepted 3D shear-band results
 ```
 
 Live creep reads GeoParams diffusion, dislocation, and composite laws.
-Viscosity then depends on temperature, pressure, and strain rate. Temperature
-is a Q1 field: implicit Euler advection-diffusion with streamline
-stabilisation. Density follows the GeoParams density law at that temperature.
+Viscosity then depends on temperature, pressure, and strain rate. A live
+creep phase may also carry regularised Drucker–Prager: the Maxwell trial
+uses the creep viscosity, then the current return map. Temperature is a Q1
+field: implicit Euler advection-diffusion with streamline stabilisation,
+solved with PETSc on owned cells. Density follows the GeoParams density law
+at that temperature. Creep plus rate-and-state, shear heating, and
+softening stay closed.
 
 Rate-and-state friction uses one state per cell. On the Herrendörfer fault
 that means one state per column, the same idea as one JustRelax vertex on
@@ -70,9 +74,14 @@ rate-and-state remains Eulerian.
 
 Markers are opt-in. Nested FEM–FEM can share one JustPIC set on the unit box
 or unit cube. JustRelax-inner uses that same set, with a stretched marker
-grid when the inner block is finer. The free surface is the top of the
-`surface_layers` lid: after a committed step those layers move with the
-fluid while the lid base stays fixed. A rotated rectangle that sticks out of
+grid when the inner block is finer. Marker advection, history, and
+projection run on owned cells; ranks then copy the result. The free surface
+is the top of the `surface_layers` lid: after a committed step those layers
+move with the fluid while the lid base stays fixed. The same lid motion
+works on the 3D prism, with `z` up. `enable_ale!(; whole_mesh = true)` is
+opt-in: every free-surface node moves, the interior is Laplace-smoothed,
+and a cartesian mesh is rebuilt with quads when a cell becomes thin. The
+lid stays the default. A rotated rectangle that sticks out of
 the unit square is cropped to a polygon on the closed `rotated_split` mesh.
 The surface lid keeps that rectangle uncropped: it must fit below the lid
 base and inside the body box. A wider 2D lid box is allowed when the

@@ -91,7 +91,7 @@ function advect_markers!(markers::MarkerSet{D}, velocity, dt; inject::Bool = tru
     coords = particles.coords
     index = particles.index
     nslot = _nslots(particles)
-    for I in _physical_cells(particles)
+    for I in owned_marker_cells(markers)
         cell = Tuple(I)
         for ip in 1:nslot
             _pget(index, ip, cell) || continue
@@ -104,6 +104,7 @@ function advect_markers!(markers::MarkerSet{D}, velocity, dt; inject::Bool = tru
             end
         end
     end
+    sync_markers!(markers)
     args = _particle_args(markers)
     JustPIC.move_particles!(particles, args)
     markers.surface === nothing || cull_markers_above_surface!(markers)

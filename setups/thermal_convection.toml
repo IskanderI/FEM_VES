@@ -1,0 +1,24 @@
+# Bottom-heated box with live creep and temperature.
+#   julia --project=. bin/fem_ves.jl setups/thermal_convection.toml
+
+[run]
+problem = "thermal_convection"
+mode = "monolithic"
+dimension = 2
+n = 8
+steps = 2
+dt = 1.0e10
+output = "output/thermal_convection"
+verbose = true
+
+[mesh]
+width = 1.0e6
+height = 1.0e6
+
+[physics]
+temperature = true
+T_ref = 1600.0
+T_bottom = 1600.0
+T_top = 1100.0
+T_amplitude = 20.0
+viscosity_cutoff = [1.0e18, 1.0e26]

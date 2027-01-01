@@ -30,6 +30,36 @@ function _subduction_material(phase, η)
     )
 end
 
+"""
+    subduction_live_material(phase)
+
+GeoParams phase with dislocation creep, elasticity, regularised
+Drucker–Prager, and `PT_Density` from `subduction_rheology`. Temperature is
+in kelvin. `A = 1/η0` matches `subduction_viscosity`.
+"""
+function subduction_live_material(phase::Integer)
+    rheology = subduction_rheology(phase)
+    ϕ = atand(rheology.μ)
+    return SetMaterialParams(;
+        Phase = phase,
+        Density = PT_Density(; ρ0 = rheology.ρ, α = 3.0e-5, β = 0.0, T0 = 1573.0, P0 = 0.0),
+        Gravity = ConstantGravity(; g = 9.81),
+        CompositeRheology = CompositeRheology((
+            DislocationCreep(;
+                n = rheology.n,
+                A = 1 / rheology.η0,
+                E = rheology.Ea,
+                V = rheology.Va,
+                Apparatus = Invariant,
+            ),
+            ConstantElasticity(; G = rheology.G),
+            DruckerPrager_regularised(; C = rheology.C, ϕ = ϕ, η_vp = 1.0e19, Ψ = 0.0),
+        )),
+        Conductivity = ConstantConductivity(; k = 3.0),
+        HeatCapacity = ConstantHeatCapacity(; Cp = 1050.0),
+    )
+end
+
 function _scale_model_to_metres(model)
     grid = get_grid(model)
     nodes = [VectorValue(1.0e3 * p[1], 1.0e3 * p[2]) for p in get_node_coordinates(grid)]
@@ -119,13 +149,13 @@ end
 """
     subduction_problem(; kwargs...)
 
-Linear-viscous subduction problem on the current setup mesh. Coordinates are
-metres. Each phase uses a constant viscosity close to its initial
-dislocation-creep value. The left oceanic lithosphere is driven at 7.5 cm/yr,
-the right wall is held, the side walls and bottom are free slip, and the rock
-top is a free surface. The top 30 km are a moving rock lid. The left
-asthenosphere stays at rest so the inflow does not force a closed-box volume
-gain.
+Subduction problem on the current setup mesh. Coordinates are metres. The
+default freezes one linear viscosity per phase. `live = true` uses GeoParams
+dislocation creep and Drucker–Prager, with temperature in kelvin. The left
+oceanic lithosphere is driven at 7.5 cm/yr, the right wall is held, the side
+walls and bottom are free slip, and the rock top is a free surface. The top
+30 km are a moving rock lid. The left asthenosphere stays at rest so the
+inflow does not force a closed-box volume gain.
 """
 function subduction_problem(;
         dt_years::Real = 1000,
@@ -135,13 +165,17 @@ function subduction_problem(;
         mesh = nothing,
         ale::Bool = true,
         η_cap::Real = 1.0e26,
+        live::Bool = false,
+        temperature::Bool = live,
     )
     setup = mesh === nothing ? subduction_setup_mesh(; trench) : mesh
     model = _scale_model_to_metres(setup.model)
     lid_base = -1.0e3 * setup.lid
     _tag_subduction_lid!(model; base_y = lid_base)
     η = min.(subduction_linear_viscosities(; trench), float(η_cap))
-    materials = ntuple(phase -> _subduction_material(phase, η[phase]), 6)
+    materials = live ?
+        ntuple(subduction_live_material, 6) :
+        ntuple(phase -> _subduction_material(phase, η[phase]), 6)
     km(x) = (x[1] / 1.0e3, x[2] / 1.0e3)
     phase_at(x) = subduction_phase(km(x)...; trench)
     v_plate = 0.075 / (365.25 * 24 * 3600)
@@ -153,10 +187,21 @@ function subduction_problem(;
     )
     tags, masks = _tag_subduction_free_slip!(model)
     dt = float(dt_years) * 365.25 * 24 * 3600
+    thermal = nothing
+    if temperature
+        thermal = (;
+            initial = x -> subduction_temperature(x[1] / 1.0e3, x[2] / 1.0e3; trench) + 273.0,
+            dirichlet = x -> subduction_temperature(x[1] / 1.0e3, x[2] / 1.0e3; trench) + 273.0,
+            tags = tags,
+        )
+    end
     problem = StokesProblem(
         model, materials, phase_at, udiri;
         dt, degree = 4, dirichlet_tags = tags, dirichlet_masks = masks,
         zero_pressure_mean = false, markers = markers,
+        viscosity_cutoff = live ? (1.0e18, 1.0e26) : (-Inf, Inf),
+        T_ref = 1573.0,
+        temperature = thermal,
     )
     ale && enable_ale!(problem; base_y = lid_base)
     return (; problem, setup, viscosity = η, v_plate)

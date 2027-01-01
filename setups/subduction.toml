@@ -1,0 +1,22 @@
+# Frozen-viscosity subduction on the setup mesh. Live creep is opt-in.
+#   julia --project=. bin/fem_ves.jl setups/subduction.toml
+#
+# Output stays out of output/subduction_free_surface.
+
+[run]
+problem = "subduction"
+mode = "monolithic"
+dimension = 2
+steps = 1
+dt = 1000
+output = "output/subduction_setup"
+verbose = true
+
+[physics]
+live = false
+temperature = false
+ale = true
+
+[markers]
+enabled = true
+history = false

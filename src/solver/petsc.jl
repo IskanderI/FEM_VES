@@ -16,6 +16,9 @@ const _ACTIVE_TIMER = Ref{Any}(nothing)
 # strain unsettled, and the next step then follows the wrong band.
 const _PICARD_STOL = Ref(1.0e-4)
 const _PICARD_MAXIT = Ref(200)
+# Direct factorisation stays the one-node default. `:gamg` is the first
+# scalable velocity block, as a stand-in until geometric multigrid.
+const _VELOCITY_PC = Ref(:direct)
 const _CACHES = IdDict{Any, Any}()
 const _STRATEGY = Gridap.FESpaces.DefaultAssemblyStrategy()
 const _IN_BLOCK_SETUP = Ref(false)
@@ -308,6 +311,7 @@ function _pattern_key(problem, stokes, mass)
         _domain_lengths(matonly),
         _domain_lengths(veconly),
         _domain_lengths(mass),
+        _VELOCITY_PC[],
     )
 end
 
@@ -340,6 +344,7 @@ function _direct_solver()
 end
 
 function _schur_options(solver, rtol)
+    gamg = _VELOCITY_PC[] === :gamg
     return (;
         ksp_type = "fgmres",
         ksp_rtol = rtol,
@@ -347,8 +352,8 @@ function _schur_options(solver, rtol)
         pc_type = "fieldsplit",
         pc_fieldsplit_type = "schur",
         pc_fieldsplit_schur_fact_type = "upper",
-        fieldsplit_velocity_ksp_type = "preonly",
-        fieldsplit_velocity_pc_type = "cholesky",
+        fieldsplit_velocity_ksp_type = gamg ? "cg" : "preonly",
+        fieldsplit_velocity_pc_type = gamg ? "gamg" : "cholesky",
         fieldsplit_velocity_pc_factor_mat_solver_type = solver,
         fieldsplit_pressure_ksp_type = "preonly",
         fieldsplit_pressure_pc_type = "cholesky",
@@ -396,17 +401,35 @@ function _direct_block!(ksp, solver)
     return nothing
 end
 
+function _gamg_block!(ksp)
+    lib = _petsc_lib()
+    A, P = PETSc.LibPETSc.KSPGetOperators(lib, ksp)
+    sub = PETSc.pc(ksp)
+    _mark_spd!(A)
+    A.ptr == P.ptr || _mark_spd!(P)
+    PETSc.set_type!(ksp, :cg)
+    PETSc.set_type!(sub, :gamg)
+    atype = PETSc.LibPETSc.MatGetType(lib, A)
+    occursin("aij", atype) && PETSc.LibPETSc.KSPSetUp(lib, ksp)
+    return nothing
+end
+
 function _factor_blocks!(pc, solver)
     _IN_BLOCK_SETUP[] && return nothing
     _IN_BLOCK_SETUP[] = true
     try
         lib = _petsc_lib()
         _, subs = PETSc.LibPETSc.PCFieldSplitGetSubKSP(lib, pc)
-        for ksp in subs
-            _direct_block!(ksp, solver)
+        gamg = _VELOCITY_PC[] === :gamg
+        for (i, ksp) in enumerate(subs)
+            if gamg && i == 1
+                _gamg_block!(ksp)
+            else
+                _direct_block!(ksp, solver)
+            end
         end
         opts = PETSc.global_options(lib)
-        opts["fieldsplit_velocity_pc_type"] = "cholesky"
+        opts["fieldsplit_velocity_pc_type"] = gamg ? "gamg" : "cholesky"
         opts["fieldsplit_pressure_pc_type"] = "cholesky"
         opts["fieldsplit_velocity_pc_factor_mat_solver_type"] = solver
         opts["fieldsplit_pressure_pc_factor_mat_solver_type"] = solver

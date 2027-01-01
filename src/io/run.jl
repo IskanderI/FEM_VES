@@ -46,6 +46,14 @@ function _dispatch_setup(setup, log)
         setup.mode == "monolithic" ||
             throw(ArgumentError("simple_shear currently runs in monolithic mode"))
         return _run_simple_shear(setup, log)
+    elseif setup.problem == "thermal_convection"
+        setup.mode == "monolithic" ||
+            throw(ArgumentError("thermal_convection currently runs in monolithic mode"))
+        return _run_thermal_convection(setup, log)
+    elseif setup.problem == "subduction"
+        setup.mode == "monolithic" ||
+            throw(ArgumentError("subduction currently runs in monolithic mode"))
+        return _run_subduction(setup, log)
     end
     throw(ArgumentError("unknown problem $(setup.problem)"))
 end
@@ -316,4 +324,74 @@ function _run_simple_shear(setup, log)
     _log_line(log, @sprintf("simple shear  τ_xy %.6e", stress))
     _write_velocity_vtk(problem, joinpath(setup.output, "vtk", "monolithic"))
     return (; problem, stress)
+end
+
+function _convection_material()
+    return SetMaterialParams(;
+        Phase = 1,
+        Density = PT_Density(; ρ0 = 3300.0, α = 3.0e-5, β = 0.0, T0 = 1600.0, P0 = 0.0),
+        Gravity = ConstantGravity(; g = 9.81),
+        CompositeRheology = CompositeRheology((
+            DislocationCreep(;
+                n = 3.5, A = 1.0e-16, E = 530.0e3, V = 15.0e-6, Apparatus = Invariant,
+            ),
+            DiffusionCreep(;
+                n = 1.0, A = 1.0e-20, E = 375.0e3, V = 6.0e-6, d = 1.0e-3, Apparatus = Invariant,
+            ),
+        )),
+        Conductivity = ConstantConductivity(; k = 3.0),
+        HeatCapacity = ConstantHeatCapacity(; Cp = 1050.0),
+    )
+end
+
+function _run_thermal_convection(setup, log)
+    n = setup.n
+    width = Float64(get(setup.mesh, "width", 1.0e6))
+    height = Float64(get(setup.mesh, "height", 1.0e6))
+    model = cartesian_box((0.0, width, 0.0, height), (n, n))
+    tags, masks = tag_box_free_slip!(model)
+    temperature = setup_temperature(setup)
+    temperature === nothing && (temperature = (;
+        initial = x -> 1600.0 - 500.0 * (x[2] / height) + 20.0 * cos(2π * x[1] / width),
+        dirichlet = x -> 1600.0 - 500.0 * (x[2] / height),
+    ))
+    problem = StokesProblem(
+        model, (_convection_material(),), _ -> 1, _ -> VectorValue(0.0, 0.0);
+        dt = setup.dt,
+        dirichlet_tags = tags,
+        dirichlet_masks = masks,
+        viscosity_cutoff = setup_viscosity_cutoff(setup) == (-Inf, Inf) ?
+            (1.0e18, 1.0e26) : setup_viscosity_cutoff(setup),
+        T_ref = setup_T_ref(setup),
+        temperature = (; temperature..., tags),
+    )
+    wall = 0.0
+    for step in 1:setup.steps
+        wall += @elapsed solve_stokes!(problem; velocity_pc = setup_velocity_pc(setup))
+        vy = sample_velocity(problem, (0.5 * width, 0.5 * height))[2]
+        Tmid = problem.thermal.Th(VectorValue(0.5 * width, 0.5 * height))
+        _log_line(log, @sprintf("convection step %d  Vy %.3e  Tmid %.1f", step, vy, Tmid))
+    end
+    _write_velocity_vtk(problem, joinpath(setup.output, "vtk", "monolithic"))
+    return (; problem, wall)
+end
+
+function _run_subduction(setup, log)
+    live = Bool(get(setup.physics, "live", false))
+    packed = subduction_problem(;
+        dt_years = setup.dt,
+        markers = setup_markers(setup),
+        ale = Bool(get(setup.physics, "ale", true)),
+        live,
+        temperature = Bool(get(setup.physics, "temperature", live)),
+    )
+    problem = packed.problem
+    wall = 0.0
+    for step in 1:setup.steps
+        wall += @elapsed solve_stokes!(problem; velocity_pc = setup_velocity_pc(setup), picard_maxit = 80)
+        _log_line(log, @sprintf("subduction step %d  live %s", step, live))
+    end
+    _write_velocity_vtk(problem, joinpath(setup.output, "vtk", "monolithic"))
+    _write_marker_vtk(problem, joinpath(setup.output, "vtk", "markers"))
+    return (; problem, wall, viscosity = packed.viscosity)
 end

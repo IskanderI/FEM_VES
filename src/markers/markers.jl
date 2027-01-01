@@ -351,6 +351,33 @@ function foreach_marker(f, markers::MarkerSet{D}) where {D}
     return nothing
 end
 
+"Physical marker cells owned by this rank. Serial runs own every cell."
+function owned_marker_cells(markers::MarkerSet)
+    cells = collect(_physical_cells(markers.particles))
+    return cells[owned_cells(length(cells))]
+end
+
+"""
+    foreach_owned_marker(f, markers)
+
+Call `f(ip, I, x)` for live markers in cells owned by this rank.
+"""
+function foreach_owned_marker(f, markers::MarkerSet{D}) where {D}
+    particles = markers.particles
+    coords, index = particles.coords, particles.index
+    nslot = _nslots(particles)
+    for I in owned_marker_cells(markers)
+        cell = Tuple(I)
+        for ip in 1:nslot
+            _pget(index, ip, cell) || continue
+            x = ntuple(d -> Float64(_pget(coords[d], ip, cell)), D)
+            any(isnan, x) && continue
+            f(ip, cell, x)
+        end
+    end
+    return nothing
+end
+
 function marker_count(markers::MarkerSet)
     n = 0
     foreach_marker(markers) do _, _, _

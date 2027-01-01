@@ -73,14 +73,22 @@ On one node, owned-cell rheology already removes the repeated serial work.
 ## What this slice implements
 
 - Live GeoParams creep in `src/physics/creep.jl`
-- Q1 temperature and `ρ(T)` in `src/physics/energy.jl`
-- Owned-cell rheology, stress, and marker loops, with an MPI copy of those
-  cell arrays
+- Creep with Drucker–Prager: Maxwell trial on the live viscosity, then the
+  current return map
+- Q1 temperature and `ρ(T)` in `src/physics/energy.jl`, solved with PETSc
+- Owned-cell rheology, stress, thermal fields, and marker loops, with an
+  MPI copy of those arrays
 - Mantle-scale Stokes scaling: continuity rows and the pressure mass are
   multiplied by the largest viscosity, so the hydrostatic pressure is recovered
-- Tests for creep viscosity, diffusion simple shear, a linear temperature
-  profile, thermal density, and a high-viscosity hydrostatic column
+- 3D lid ALE, and opt-in whole-mesh ALE with cartesian quad remeshing
+- Live subduction materials and TOML drivers for thermal convection and
+  subduction
+- Optional `:gamg` velocity block; direct factorisation stays the default
+- Tests for creep viscosity, diffusion and dislocation simple shear,
+  creep with Drucker–Prager, thermal buoyancy, 3D lid ALE, and whole-mesh
+  free-surface topography
 - Example: `examples/thermal_convection.jl`
+- Setups: `setups/thermal_convection.toml`, `setups/subduction.toml`
 
 ## Left for later
 
@@ -366,17 +374,64 @@ path:
 
 ---
 
-## Suggested implementation order
+## Current remaining order
 
-1. A1–A5, close the current slice
-2. B, creep with Drucker–Prager
-3. C, creep with rate-and-state
-4. D, shear heating
-5. E, softening
-6. F1, 3D lid; F2–F3, whole-mesh free surface
-7. G1, finish replicated-mesh parallelism
-8. H1, live subduction
-9. G2–G4, distributed mesh, markers, scalable solvers
+C, D, and E stay skipped: creep with rate-and-state, shear heating, and
+softening. A, B, G1, F, and H are in the code. G4 has a PETSc temperature
+solve and an optional GAMG velocity block. The remaining work is G2 and G3.
 
-One node with owned-cell rheology is enough through H1. Distributed mesh
-and multigrid are what make a large 3D lithosphere run practical.
+### Reference choices
+
+- **pTatin3D.** Ductile Arrhenius viscosity plus a Drucker–Prager limiter
+  `η = min(η_creep, τ_y / εII)` in the crust. Free surface is a
+  boundary-fitted ALE mesh. Markers carry lithology. Stokes uses Picard,
+  with Newton as a later option. Parallelism is PETSc domain decomposition
+  and matrix-free multigrid.
+- **LaMEM / JustRelax.** Visco-elasto-plastic stress uses the creep
+  viscosity inside the Maxwell trial, then a regularised Drucker–Prager
+  return. JustRelax already stores `η_vep = τII / (2 εII)` after that
+  return. FEM_VES keeps its return map and feeds it the live creep
+  viscosity. Free surface in JustRelax is a stabilised topographic
+  surface on a fixed grid; FEM_VES keeps the boundary-fitted lid and
+  then moves the whole mesh, as pTatin3D does.
+- **Skipped.** Softening, shear heating, and rate-and-state plus live
+  creep stay closed until asked.
+
+### Implementation sequence
+
+1. **A. Close the current slice.** Stronger thermal and creep tests,
+   owned-cell strain and pressure sampling, mixed marker density at
+   local `T` and `P`, owned-cell thermal fields, TOML keys for
+   temperature and viscosity cutoff.
+2. **B. Creep with Drucker–Prager.** Allow live creep and
+   `DruckerPrager_regularised` on the same phase. Picard refresh:
+   `η_creep(εII, T, P)`, Maxwell trial with that viscosity, then the
+   current return map. Store `η_q = α η_ve`. Existing LinearViscous
+   plastic tests stay unchanged.
+3. **G1. Finish replicated-mesh parallelism.** Marker advection and
+   history on owned marker cells. Marker projection: each rank
+   projects, then MPI sums the nodal accumulators. ALE and VTK stay
+   serial on the replicated mesh.
+4. **F1. 3D lid ALE.** Extend `move_ale!` to the prism lid: vertical
+   is `z`, side walls stay vertical, lid base stays fixed.
+5. **F2–F3. Whole-mesh free surface.** Opt-in. Move every free-surface
+   node, keep side walls vertical, Laplace-smooth the interior, remap
+   Eulerian fields, rebuild spaces. Remesh with conforming quads when
+   a cell is too thin. The current lid stays the default.
+6. **H. Live subduction and thermal setups.** Build GeoParams
+   dislocation creep, elasticity, and Drucker–Prager from
+   `subduction_rheology`. Initialise temperature from
+   `subduction_temperature`. Keep plate velocity, free-slip walls,
+   lid, and `1e18`–`1e26` cutoff. Add a TOML thermal convection setup.
+7. **G2–G3. Distributed mesh and marker migration.** Partition cells
+   with one ghost layer, build spaces on that partition, stop the full
+   quadrature Allgather, and migrate markers across rank boundaries.
+   GridapDistributed builds that partition with `with_mpi` and a
+   distributed Cartesian model; the current serial `DiscreteModel` path
+   stays the default until that rewrite is requested. JustPIC still
+   stores a full marker grid on every rank, so migration waits on that
+   partition. Matrix-free geometric multigrid remains the later 3D
+   target. Direct factorisation stays the one-node default.
+
+Nested cuts through the moving lid, inclined plastic coupling, and
+JustRelax-only surface cuts stay in `docs/unfinished.md`.

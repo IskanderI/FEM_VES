@@ -143,7 +143,11 @@ flat interface at `base_y` and stays fixed. After a committed step, free-surface
 nodes move with the fluid, lid wall nodes stay on the side walls, and interior
 lid nodes are interpolated between the base and the new surface. The body
 below the lid does not move. `commit = false` leaves the mesh unchanged.
-`enable_ale!` turns this motion on. The rotated mound is unstructured, so
+`enable_ale!` turns this motion on. The same lid path runs on the 3D prism,
+with `z` as the vertical axis. `enable_ale!(; whole_mesh = true)` is opt-in:
+every free-surface node moves, side walls stay vertical, the interior is
+Laplace-smoothed, and a cartesian mesh is rebuilt with quads when a cell is
+too thin. The lid stays the default. The rotated mound is unstructured, so
 markers sit on a Cartesian background grid that covers the current top.
 Markers above the free surface are removed, and markers that reach the
 surface stay on it after the lid moves.
@@ -188,3 +192,9 @@ inner shear band on `N` ranks. ImplicitGlobalGrid splits the inner block.
 Each rank fills its local Dirichlet data from the FEM velocity, then the
 inner velocity, stress, and history are stitched onto the global inner axes.
 The serial one-rank path is unchanged.
+
+FEM_VES Stokes assembly already visits owned cells. Rheology, thermal
+fields, and marker loops do the same on a replicated mesh, then copy the
+owned arrays. The Gridap mesh, FE spaces, and JustPIC grid stay on every
+rank. Direct factorisation of the velocity block stays the one-node
+default.

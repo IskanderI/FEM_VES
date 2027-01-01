@@ -10,6 +10,19 @@ mutable struct ThermalState
     tags
 end
 
+mutable struct ThermalCache
+    key
+    A
+    b
+    x
+    ksp
+    cooA::CooMat
+    cooB::CooVec
+    numeric::Bool
+end
+
+const _TCACHES = IdDict{Any, Any}()
+
 function _temperature_spaces(model, Tdiri; tags = "boundary")
     reffe = ReferenceFE(lagrangian, Float64, 1)
     V = TestFESpace(model, reffe; conformity = :H1, dirichlet_tags = tags)
@@ -36,8 +49,8 @@ function enable_temperature!(problem::StokesProblem; temperature)
     Th = interpolate_everywhere(initial, trial)
     problem.thermal = ThermalState(trial, test, Th, copy(get_free_dof_values(Th)), dirichlet, tags)
     _sample_temperature!(problem)
-    refresh_density!(problem)
-    problem.creep && refresh_creep!(problem)
+    problem.markers === nothing ? refresh_density!(problem) : refresh_marker_quadrature!(problem)
+    refresh_rheology!(problem)
     return problem
 end
 
@@ -77,6 +90,7 @@ function rebind_temperature!(problem::StokesProblem)
     thermal.test = test
     thermal.Th = interpolate_everywhere(old, trial)
     thermal.T_old = copy(get_free_dof_values(thermal.Th))
+    drop_temperature_cache!(problem)
     _sample_temperature!(problem)
     return problem
 end
@@ -84,7 +98,7 @@ end
 function _sample_temperature!(problem::StokesProblem)
     thermal = problem.thermal
     thermal === nothing && return nothing
-    values = collect(thermal.Th(problem.points))
+    values = thermal.Th(problem.points)
     for cell in owned_cells(length(problem.T_q))
         for q in eachindex(problem.T_q[cell])
             problem.T_q[cell][q] = Float64(values[cell][q])
@@ -115,7 +129,7 @@ function _thermal_fields(problem)
     k = Vector{Vector{Float64}}(undef, length(problem.coords))
     H = Vector{Vector{Float64}}(undef, length(problem.coords))
     h = Vector{Float64}(undef, length(problem.coords))
-    pressures = problem.ph === nothing ? nothing : collect(problem.ph(problem.points))
+    pressures = _pressure_samples(problem.ph, problem.points)
     for cell in eachindex(problem.coords)
         nq = length(problem.coords[cell])
         ρ[cell] = zeros(nq)
@@ -123,25 +137,54 @@ function _thermal_fields(problem)
         k[cell] = zeros(nq)
         H[cell] = zeros(nq)
         h[cell] = _cell_size(problem.coords[cell])
+    end
+    for cell in owned_cells(length(problem.coords))
+        nq = length(problem.coords[cell])
         for q in 1:nq
-            id = _quad_phase_id(problem, cell, q)
-            material = problem.materials[id]
             T = problem.T_q[cell][q]
-            dynamic = pressures === nothing ? 0.0 : pressures[cell][q]
-            P = _creep_pressure(problem, dynamic)
-            ρ[cell][q] = material_density(material; T, P)
-            Cp[cell][q] = material_heat_capacity(material; T, P)
-            k[cell][q] = material_conductivity(material; T, P)
-            H[cell][q] = material_radioactive_heat(material; T)
+            P = _creep_pressure(problem, _quad_pressure(pressures, cell, q))
+            if problem.markers === nothing
+                material = problem.materials[_quad_phase_id(problem, cell, q)]
+                ρ[cell][q] = material_density(material; T, P)
+                Cp[cell][q] = material_heat_capacity(material; T, P)
+                k[cell][q] = material_conductivity(material; T, P)
+                H[cell][q] = material_radioactive_heat(material; T)
+            else
+                ratios = problem.ratio_q[cell][q]
+                ρ[cell][q] = _mixed_thermal(problem, ratios, material_density; T, P)
+                Cp[cell][q] = _mixed_thermal(problem, ratios, material_heat_capacity; T, P)
+                k[cell][q] = _mixed_thermal_harmonic(problem, ratios, material_conductivity; T, P)
+                H[cell][q] = _mixed_thermal(problem, ratios, material_radioactive_heat; T)
+            end
         end
     end
+    sync_owned_cells!(ρ)
+    sync_owned_cells!(Cp)
+    sync_owned_cells!(k)
+    sync_owned_cells!(H)
     return ρ, Cp, k, H, h
+end
+
+function _mixed_thermal(problem, ratios, getter; kwargs...)
+    acc = 0.0
+    for i in eachindex(ratios)
+        ratios[i] <= 0 && continue
+        acc += ratios[i] * getter(problem.materials[i]; kwargs...)
+    end
+    return acc
+end
+
+function _mixed_thermal_harmonic(problem, ratios, getter; kwargs...)
+    values = [getter(problem.materials[i]; kwargs...) for i in eachindex(ratios)]
+    return _harmonic_mix(ratios, values)
 end
 
 """
     solve_temperature!(problem)
 
 Advance temperature by one implicit Euler step with the current velocity.
+Owned cells assemble the Q1 SUPG operator; PETSc factors the nonsymmetric
+system with LU.
 """
 function solve_temperature!(problem::StokesProblem)
     thermal = problem.thermal
@@ -155,7 +198,13 @@ function solve_temperature!(problem::StokesProblem)
     H = CellField(map(QPointField, H_q), problem.Ω, PhysicalDomain())
     h_q = [fill(h_cell[cell], length(problem.coords[cell])) for cell in eachindex(problem.coords)]
     h = CellField(map(QPointField, h_q), problem.Ω, PhysicalDomain())
-    u = problem.uh === nothing ? (_ -> VectorValue(ntuple(_ -> 0.0, num_cell_dims(problem.model))...)) : problem.uh
+    u = problem.uh
+    if u === nothing
+        D = num_cell_dims(problem.model)
+        u = interpolate_everywhere(
+            _ -> VectorValue(ntuple(_ -> 0.0, D)...), problem.trial[1],
+        )
+    end
     T_old = thermal.Th
     dΩ = problem.dΩ
     speed = Operation(v -> sqrt(v ⋅ v))(u)
@@ -171,11 +220,115 @@ function solve_temperature!(problem::StokesProblem)
         H * s +
         τ * (u ⋅ ∇(s)) * ((ρ * Cp / dt) * T_old + H),
     ) * dΩ
-    op = AffineFEOperator(a, l, thermal.trial, thermal.test)
-    thermal.Th = solve(op)
+    thermal.Th = _solve_temperature_petsc!(problem, a, l)
     thermal.T_old = copy(get_free_dof_values(thermal.Th))
     _sample_temperature!(problem)
-    refresh_density!(problem)
-    problem.creep && refresh_creep!(problem)
+    problem.markers === nothing ? refresh_density!(problem) : refresh_marker_quadrature!(problem)
+    refresh_rheology!(problem)
     return thermal.Th
+end
+
+function _temperature_cells(problem, a, l)
+    thermal = problem.thermal
+    T = get_trial_fe_basis(thermal.trial)
+    s = get_fe_basis(thermal.test)
+    return collect_cell_matrix_and_vector(
+        thermal.trial, thermal.test, a(T, s), l(s), zero(thermal.trial),
+    )
+end
+
+function _temperature_key(problem, data)
+    matvec, matonly, veconly = data
+    return (
+        objectid(problem.thermal.trial),
+        _domain_lengths(matvec),
+        _domain_lengths(matonly),
+        length(veconly[1]),
+        num_free_dofs(problem.thermal.trial),
+    )
+end
+
+function drop_temperature_cache!(problem)
+    cache = pop!(_TCACHES, problem, nothing)
+    cache === nothing || _destroy_temperature_cache!(cache)
+    return nothing
+end
+
+function _destroy_temperature_cache!(cache)
+    cache.ksp === nothing || PETSc.destroy!(cache.ksp)
+    for field in (:A, :b, :x)
+        obj = getfield(cache, field)
+        obj === nothing || PETSc.destroy!(obj)
+        setfield!(cache, field, nothing)
+    end
+    cache.ksp = nothing
+    return nothing
+end
+
+function _temperature_cache!(problem, data)
+    key = _temperature_key(problem, data)
+    cached = get(_TCACHES, problem, nothing)
+    if cached !== nothing && cached.key == key
+        return cached
+    end
+    drop_temperature_cache!(problem)
+    lib = _petsc_lib()
+    comm = MPI.COMM_WORLD
+    n = num_free_dofs(problem.thermal.trial)
+    _, nloc = _split(n)
+    A = _aij(lib, comm, nloc, n)
+    b = _vec(lib, comm, n, nloc)
+    x = _vec(lib, comm, n, nloc)
+    # SUPG advection makes the energy matrix nonsymmetric, so the block is
+    # factored with a nonsymmetric LU. MUMPS covers the multi-rank case.
+    solver = MPI.Comm_size(comm) == 1 ? "petsc" : "mumps"
+    ksp = PETSc.KSP(A;
+        options_at = :first_solve,
+        ksp_type = "preonly",
+        pc_type = "lu",
+        pc_factor_mat_solver_type = solver,
+    )
+    cache = ThermalCache(key, A, b, x, ksp, CooMat(), CooVec(), false)
+    _TCACHES[problem] = cache
+    return cache
+end
+
+function _scatter_temperature!(cache, data)
+    refill = cache.numeric
+    if refill
+        _arm_values!(cache.cooA)
+        _arm_values!(cache.cooB)
+    else
+        _arm_pattern!(cache.cooA)
+        _arm_pattern!(cache.cooB)
+    end
+    _scatter_stokes!(cache.cooA, cache.cooB, data)
+    _pad!(cache.cooA)
+    _pad!(cache.cooB)
+    if !refill
+        lib = _petsc_lib()
+        PETSc.set_preallocation_coo!(cache.A, cache.cooA.I, cache.cooA.J)
+        PETSc.LibPETSc.VecSetPreallocationCOO(
+            lib, cache.b, PETSc.LibPETSc.PetscCount(length(cache.cooB.I)), copy(cache.cooB.I),
+        )
+    end
+    lib = _petsc_lib()
+    if refill
+        PETSc.LibPETSc.MatZeroEntries(lib, cache.A)
+        PETSc.LibPETSc.VecZeroEntries(lib, cache.b)
+    end
+    mode = PETSc.LibPETSc.ADD_VALUES
+    PETSc.set_values_coo!(cache.A, cache.cooA.V; mode)
+    PETSc.LibPETSc.VecSetValuesCOO(lib, cache.b, cache.cooB.V, mode)
+    cache.numeric = true
+    return cache
+end
+
+function _solve_temperature_petsc!(problem, a, l)
+    data = _temperature_cells(problem, a, l)
+    cache = _temperature_cache!(problem, data)
+    _scatter_temperature!(cache, data)
+    copyto!(cache.x, get_free_dof_values(problem.thermal.Th))
+    PETSc.solve!(cache.x, cache.ksp, cache.b)
+    return FEFunction(problem.thermal.trial, collect(cache.x))
 end

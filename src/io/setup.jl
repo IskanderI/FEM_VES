@@ -6,7 +6,7 @@ in `src/`, and a run is completely described by this file.
 
 Required keys live in `[run]`:
 - `problem`: `shear_band`, `rectangle`, `rotated`, `brick`, `prism`,
-  `sinking_inclusion`, `simple_shear`
+  `sinking_inclusion`, `simple_shear`, `thermal_convection`, `subduction`
 - `mode`: `monolithic`, `nested`, `justrelax`
 - `dimension`: 2 or 3
 """
@@ -34,6 +34,7 @@ function read_setup(path::AbstractString)
         coupling = get(raw, "coupling", Dict{String, Any}()),
         mesh = get(raw, "mesh", Dict{String, Any}()),
         markers = get(raw, "markers", Dict{String, Any}()),
+        physics = get(raw, "physics", Dict{String, Any}()),
         raw,
     )
 end
@@ -70,4 +71,38 @@ function _setup_limits(setup, key, default)
     values = get(setup.coupling, key, get(setup.mesh, key, default))
     length(values) == 2 || throw(ArgumentError("$key must have two limits"))
     return (Float64(values[1]), Float64(values[2]))
+end
+
+function setup_viscosity_cutoff(setup)
+    values = get(setup.physics, "viscosity_cutoff", nothing)
+    values === nothing && return (-Inf, Inf)
+    length(values) == 2 || throw(ArgumentError("viscosity_cutoff must have two limits"))
+    return (Float64(values[1]), Float64(values[2]))
+end
+
+function setup_T_ref(setup)
+    return Float64(get(setup.physics, "T_ref", 1600.0))
+end
+
+function setup_velocity_pc(setup)
+    value = Symbol(String(get(setup.physics, "velocity_pc", "direct")))
+    value in (:direct, :gamg) ||
+        throw(ArgumentError("velocity_pc must be direct or gamg, got $value"))
+    return value
+end
+
+function setup_temperature(setup)
+    physics = setup.physics
+    enabled = Bool(get(physics, "temperature", false))
+    enabled || return nothing
+    T_ref = setup_T_ref(setup)
+    bottom = Float64(get(physics, "T_bottom", T_ref))
+    top = Float64(get(physics, "T_top", T_ref - 500.0))
+    amplitude = Float64(get(physics, "T_amplitude", 20.0))
+    height = Float64(get(setup.mesh, "height", get(physics, "height", 1.0e6)))
+    width = Float64(get(setup.mesh, "width", get(physics, "width", 1.0e6)))
+    initial = x -> bottom + (top - bottom) * (x[2] / height) +
+        amplitude * cos(2π * x[1] / width)
+    dirichlet = x -> bottom + (top - bottom) * (x[2] / height)
+    return (; initial, dirichlet)
 end

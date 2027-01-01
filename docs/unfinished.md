@@ -4,6 +4,34 @@ This file is the working plan for features that are still open. Accepted
 results and current limits stay in `docs/coupling.md`. The pTatin3D gap and
 the implementation order are in `docs/ptatin_plan.md`.
 
+## Skipped pTatin combinations
+
+Creep with rate-and-state, shear heating, and cohesion or friction
+softening stay closed until asked.
+
+## Distributed mesh and marker migration
+
+Owned-cell rheology, thermal fields, and markers already run on a
+replicated mesh. Each rank still holds the full Gridap mesh, FE spaces,
+and JustPIC grid. A multi-node lithosphere run still needs:
+
+- a distributed mesh and FE space, with one layer of ghost cells
+- marker migration across rank boundaries, without a full Allgather
+- matrix-free geometric multigrid as the later 3D Stokes target
+
+`ghost_cells` already lists the neighbour cells of the current owned
+split. Direct factorisation stays the one-node default. `:gamg` is the
+first scalable velocity block. Temperature is already a PETSc solve on
+owned-cell assembly.
+
+## Live subduction on the production mesh
+
+`subduction_problem(; live = true)` builds GeoParams dislocation creep,
+Drucker–Prager, `PT_Density`, and a Q1 temperature field. The default
+problem still freezes one linear viscosity per phase. A first Stokes step
+on the production setup mesh is left for a dedicated run. Existing
+`output/subduction_free_surface` stays untouched.
+
 ## Inclined plastic coupling after yield
 
 The n=50 45° nested plastic comparison finishes. Through step 7
@@ -14,12 +42,12 @@ correlation is `0.79`. VTK: `output/inclined_n50_nodal_force/vtk/`.
 The coarse `n = 8` test stays close through yield. The fine mesh does not.
 This is left for later.
 
-## 3D moving lid and sinking ball
+## 3D JustRelax sinking-ball lid
 
 2D JustRelax-inner runs on the uncropped rotated inclusion with a moving
 lid. `couple_justrelax_surface(; dimension = 3)` puts JustRelax on the
-rotated prism below that lid. ALE free-surface motion is still 2D, so a
-3D sinking-ball lid run is still open.
+rotated prism below that lid. FEM_VES lid ALE now moves the 3D prism lid.
+A JustRelax-inner 3D sinking-ball lid run is still open.
 
 ## Nested cuts through the moving lid
 

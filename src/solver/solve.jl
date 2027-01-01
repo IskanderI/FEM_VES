@@ -24,7 +24,8 @@ _add_time!(::Any, ::Symbol, ::Real) = nothing
 Assemble the Maxwell–Stokes step from the current quadrature stress and solve
 the saddle with one PETSc `KSP`. Its preconditioner is a Schur fieldsplit. The
 pressure block of that preconditioner is the viscosity-weighted mass matrix
-`∫ p q / η dΩ`. The velocity block and that mass matrix are factored directly.
+`∫ p q / η dΩ`. The velocity block is factored directly by default.
+`velocity_pc = :gamg` replaces that factorisation with CG and GAMG.
 Inertia stays in the velocity block. Plasticity, rate-and-state, and live
 creep use PETSc's Picard iteration (`SNESSetPicard`) around the same `KSP`.
 The viscosity is lagged, not differentiated.
@@ -36,7 +37,7 @@ history unchanged, so a coupling iteration can resolve the same step. Pass a
 PETSc `-log_view` at the first PETSc initialization. `rtol` is the relative
 residual of the linear solve. `picard_stol` is the relative velocity change
 that stops a plastic, rate-and-state, or creep iteration, and `picard_maxit`
-is its iteration cap.
+is its iteration cap. `velocity_pc` is `:direct` or `:gamg`.
 """
 function solve_stokes!(
         problem::StokesProblem;
@@ -47,7 +48,12 @@ function solve_stokes!(
         commit::Bool = true,
         picard_stol::Real = 1.0e-4,
         picard_maxit::Integer = 200,
+        velocity_pc::Symbol = :direct,
     )
+    velocity_pc in (:direct, :gamg) ||
+        throw(ArgumentError("velocity_pc must be :direct or :gamg"))
+    previous_pc = _VELOCITY_PC[]
+    _VELOCITY_PC[] = velocity_pc
     (petsc_log_view || petsc_log_file !== nothing) && _petsc_request_log!(petsc_log_view, petsc_log_file)
     _ACTIVE_TIMER[] = timer
     previous_stol = _PICARD_STOL[]
@@ -74,6 +80,7 @@ function solve_stokes!(
         _ACTIVE_TIMER[] = nothing
         _PICARD_STOL[] = previous_stol
         _PICARD_MAXIT[] = previous_maxit
+        _VELOCITY_PC[] = previous_pc
     end
     problem.inertia && (problem.u_previous = problem.uh)
     return problem.uh, problem.ph

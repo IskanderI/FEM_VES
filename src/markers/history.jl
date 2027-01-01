@@ -84,22 +84,24 @@ function update_marker_history!(problem::StokesProblem)
     pressure = problem.ph === nothing ? (_ -> 0.0) : _fe_field(problem.ph)
     gradient = markers.rotate ? _fe_field(∇(problem.uh)) : nothing
     dt = problem.dt
-    foreach_marker(markers) do ip, I, x
+    foreach_owned_marker(markers) do ip, I, x
         phase_id = marker_phase(markers, ip, I)
         phase = problem.phases[phase_id]
         εq = strain(x)
         τ_old = _voigt_tensor(_marker_stress(markers, ip, I))
         η = phase.η
-        if problem.creep
+        P = Float64(pressure(x))
+        if problem.creep && live_creep(problem.materials[phase_id])
             T = problem.thermal === nothing ? problem.T_ref : Float64(problem.thermal.Th(x))
             η = creep_viscosity(
                 problem.materials[phase_id], strain_invariant(εq);
-                T, P = Float64(pressure(x)),
+                T, P,
             )
+            η = clamp(η, problem.η_min, problem.η_max)
         end
         trial = maxwell_stress(εq, τ_old, η, phase.G, dt)
         if problem.plastic
-            correction = drucker_prager_return(trial, Float64(pressure(x)), phase, dt)
+            correction = drucker_prager_return(trial, P, phase, dt; η)
             trial = correction.α * trial
             _pset!(markers.εpl, Float64(_pget(markers.εpl, ip, I)) + correction.λ * dt, ip, I)
         end
@@ -109,6 +111,7 @@ function update_marker_history!(problem::StokesProblem)
         end
         _set_marker_stress!(markers, ip, I, τ_new)
     end
+    sync_markers!(markers)
     return nothing
 end
 
@@ -129,7 +132,7 @@ function project_marker_history!(problem::StokesProblem)
     for (c, _) in enumerate(components)
         project_marker_scalar!(nodal[c], weight, markers, (ip, I) -> _marker_stress(markers, ip, I)[c])
     end
-    for cell in eachindex(problem.τ)
+    for cell in owned_cells(length(problem.τ))
         xs = problem.coords[cell]
         for q in eachindex(problem.τ[cell])
             x = ntuple(d -> Float64(xs[q][d]), D)
@@ -137,6 +140,7 @@ function project_marker_history!(problem::StokesProblem)
             problem.τ[cell][q] = _voigt_tensor(values)
         end
     end
+    sync_owned_cells!(problem.τ)
     problem.τ_rhs_field = CellField(map(QPointField, problem.τ_rhs), problem.Ω, PhysicalDomain())
     return nothing
 end
@@ -179,6 +183,95 @@ function commit_markers!(problem::StokesProblem)
     refresh_marker_quadrature!(problem)
     project_marker_history!(problem)
     refresh_history!(problem)
-    problem.plastic && refresh_plastic!(problem)
+    refresh_rheology!(problem)
     return nothing
+end
+
+function _marker_pack_width(markers::MarkerSet{D}) where {D}
+    width = 1 + D + 1
+    markers.history && (width += D == 2 ? 4 : 7)
+    return width
+end
+
+"""
+    sync_markers!(markers)
+
+Copy each rank's owned marker cells onto every rank. Serial runs leave the
+markers unchanged.
+"""
+function sync_markers!(markers::MarkerSet{D}) where {D}
+    mpi_nprocs() <= 1 && return markers
+    cells = collect(_physical_cells(markers.particles))
+    owned = owned_cells(length(cells))
+    nslot = _nslots(markers.particles)
+    width = _marker_pack_width(markers)
+    local_values = Vector{Float64}(undef, length(owned) * nslot * width)
+    _pack_marker_cells!(local_values, markers, cells, owned)
+    counts = MPI.Allgather(Int32(length(owned)), MPI.COMM_WORLD)
+    gathered = MPI.Allgatherv(local_values, Int32.(counts .* (nslot * width)), MPI.COMM_WORLD)
+    offset = 0
+    for rank in 0:(mpi_nprocs() - 1)
+        nloc = Int(counts[rank + 1])
+        rank_cells = cells[(offset + 1):(offset + nloc)]
+        _unpack_marker_cells!(markers, gathered, rank_cells, offset * nslot * width)
+        offset += nloc
+    end
+    return markers
+end
+
+function _pack_marker_cells!(buffer, markers::MarkerSet{D}, cells, owned) where {D}
+    nslot = _nslots(markers.particles)
+    i = 1
+    for k in owned
+        cell = Tuple(cells[k])
+        for ip in 1:nslot
+            live = Bool(_pget(markers.particles.index, ip, cell))
+            buffer[i] = live ? 1.0 : 0.0
+            i += 1
+            for d in 1:D
+                buffer[i] = Float64(_pget(markers.particles.coords[d], ip, cell))
+                i += 1
+            end
+            buffer[i] = Float64(_pget(markers.phases, ip, cell))
+            i += 1
+            if markers.history
+                stress = _marker_stress(markers, ip, cell)
+                for value in stress
+                    buffer[i] = value
+                    i += 1
+                end
+                buffer[i] = Float64(_pget(markers.εpl, ip, cell))
+                i += 1
+            end
+        end
+    end
+    return buffer
+end
+
+function _unpack_marker_cells!(markers::MarkerSet{D}, buffer, cells, start0) where {D}
+    nslot = _nslots(markers.particles)
+    i = start0 + 1
+    for I in cells
+        cell = Tuple(I)
+        for ip in 1:nslot
+            live = buffer[i] > 0.5
+            i += 1
+            _pset!(markers.particles.index, live, ip, cell)
+            for d in 1:D
+                _pset!(markers.particles.coords[d], buffer[i], ip, cell)
+                i += 1
+            end
+            _pset!(markers.phases, buffer[i], ip, cell)
+            i += 1
+            if markers.history
+                ncomp = D == 2 ? 3 : 6
+                stress = ntuple(c -> buffer[i + c - 1], ncomp)
+                i += ncomp
+                _set_marker_stress!(markers, ip, cell, stress)
+                _pset!(markers.εpl, buffer[i], ip, cell)
+                i += 1
+            end
+        end
+    end
+    return markers
 end

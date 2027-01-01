@@ -15,20 +15,21 @@ function stress_invariant(τ::SymTensorValue{D}) where {D}
 end
 
 """
-    drucker_prager_return(trial, pressure, phase, dt)
+    drucker_prager_return(trial, pressure, phase, dt; η = phase.η)
 
 Radial return of a Maxwell trial stress. Returns `(α, λ, τII)` where the
 corrected stress is `α * trial`. `α` is 1 when the trial stress is inside
-the envelope or the phase is not plastic.
+the envelope or the phase is not plastic. `η` is the dashpot viscosity used
+to build the Maxwell viscosity; live creep passes the local creep viscosity.
 """
-function drucker_prager_return(trial, pressure, phase, dt)
+function drucker_prager_return(trial, pressure, phase, dt; η = phase.η)
     phase.plastic || return (α = 1.0, λ = 0.0, τII = stress_invariant(trial))
     τII = stress_invariant(trial)
     τII > 0 || return (α = 1.0, λ = 0.0, τII = 0.0)
     τy = phase.cosϕ * phase.C + phase.sinϕ * pressure
     excess = τII - τy
     excess > 0 || return (α = 1.0, λ = 0.0, τII = τII)
-    η_ve = effective_viscosity(phase.η, phase.G, dt)
+    η_ve = effective_viscosity(η, phase.G, dt)
     # Volumetric plastic work. Zero for an incompressible flow (Ψ = 0) and for
     # a phase with no finite bulk modulus.
     volume = isfinite(phase.Kb) ? phase.Kb * dt * phase.sinϕ * phase.sinΨ : 0.0

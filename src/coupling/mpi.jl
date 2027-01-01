@@ -45,6 +45,26 @@ mpi_min(value::Real) = mpi_nprocs() <= 1 ? Float64(value) :
 mpi_max(value::Real) = mpi_nprocs() <= 1 ? Float64(value) :
     MPI.Allreduce(Float64(value), MPI.MAX, MPI.COMM_WORLD)
 
+"In-place sum of an array across ranks. Serial runs leave `values` unchanged."
+function mpi_sum!(values::AbstractArray{Float64})
+    mpi_nprocs() <= 1 && return values
+    MPI.Allreduce!(values, MPI.SUM, MPI.COMM_WORLD)
+    return values
+end
+
+"Rank that owns `cell` in a contiguous split of `n` cells."
+function cell_owner(cell::Integer, n::Integer)
+    nprocs = mpi_nprocs()
+    nprocs <= 1 && return 0
+    n = Int(n)
+    cell = Int(cell)
+    base, extra = divrem(n, nprocs)
+    if cell <= extra * (base + 1)
+        return div(cell - 1, base + 1)
+    end
+    return extra + div(cell - extra * (base + 1) - 1, max(base, 1))
+end
+
 "Cells owned by this rank. Serial runs own every cell."
 function owned_cells(n::Integer)
     n = Int(n)
@@ -55,6 +75,40 @@ function owned_cells(n::Integer)
     nloc = base + (rank < extra)
     start0 = rank * base + min(rank, extra)
     return (start0 + 1):(start0 + nloc)
+end
+
+"""
+    ghost_cells(model)
+
+Cells that share a node with an owned cell and belong to another rank.
+Serial runs have no ghosts. The mesh itself stays replicated until the
+distributed-space step.
+"""
+function ghost_cells(model)
+    n = num_cells(model)
+    owned = owned_cells(n)
+    mpi_nprocs() <= 1 && return Int[]
+    owned_set = Set(owned)
+    cell_nodes = get_cell_node_ids(get_grid(model))
+    node_cells = Dict{Int, Vector{Int}}()
+    for cell in 1:n
+        for node in cell_nodes[cell]
+            push!(get!(Vector{Int}, node_cells, Int(node)), cell)
+        end
+    end
+    ghosts = Int[]
+    seen = Set{Int}()
+    for cell in owned
+        for node in cell_nodes[cell]
+            for other in node_cells[Int(node)]
+                other in owned_set && continue
+                other in seen && continue
+                push!(seen, other)
+                push!(ghosts, other)
+            end
+        end
+    end
+    return sort!(ghosts)
 end
 
 """

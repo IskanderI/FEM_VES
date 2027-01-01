@@ -30,6 +30,9 @@ end
     solve_stokes!(problem)
     η_ve = effective_viscosity(η, G, dt)
     @test mean_stress(problem, 1, 2) ≈ 2 * η_ve * εdot rtol = 1.0e-8
+    gamg = maxwell_simple_shear(; n = 4, dt = dt, η = η, G = G, εdot = εdot)
+    solve_stokes!(gamg; velocity_pc = :gamg, rtol = 1.0e-10)
+    @test mean_stress(gamg, 1, 2) ≈ 2 * η_ve * εdot rtol = 1.0e-6
     @test abs(mean_stress(problem, 1, 1)) < 1.0e-8
     @test abs(mean_stress(problem, 2, 2)) < 1.0e-8
 
@@ -80,4 +83,12 @@ end
     moving = sample_velocity(pushed, (0.1, 0.1))
     @test sqrt(quiet ⋅ quiet) < 1.0e-8
     @test sqrt(moving ⋅ moving) > 1.0e-6
+end
+
+@testset "owned cell split" begin
+    model = cartesian_box((0.0, 1.0, 0.0, 1.0), (4, 4))
+    n = num_cells(model)
+    @test collect(owned_cells(n)) ⊆ 1:n
+    @test cell_owner(1, n) isa Integer
+    mpi_nprocs() == 1 && @test isempty(ghost_cells(model))
 end

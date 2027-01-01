@@ -53,7 +53,7 @@ function project_phase_ratios!(markers::MarkerSet{D}) where {D}
     fill!(markers.ratios_node, 0.0)
     fill!(markers.weight_node, 0.0)
     corners = _q1_corners(Val(D))
-    foreach_marker(markers) do ip, I, x
+    foreach_owned_marker(markers) do ip, I, x
         lo, hi = _cell_bounds(markers, I)
         ξ = _local_coordinate(x, lo, hi)
         weights = _q1_weights(ξ)
@@ -65,6 +65,8 @@ function project_phase_ratios!(markers::MarkerSet{D}) where {D}
             markers.weight_node[node...] += w
         end
     end
+    mpi_sum!(markers.ratios_node)
+    mpi_sum!(markers.weight_node)
     nodes = CartesianIndices(markers.weight_node)
     for node in nodes
         w = markers.weight_node[node]
@@ -161,7 +163,7 @@ function project_marker_scalar!(nodal, weight, markers::MarkerSet{D}, getter) wh
     fill!(nodal, 0.0)
     fill!(weight, 0.0)
     corners = _q1_corners(Val(D))
-    foreach_marker(markers) do ip, I, x
+    foreach_owned_marker(markers) do ip, I, x
         lo, hi = _cell_bounds(markers, I)
         ξ = _local_coordinate(x, lo, hi)
         weights = _q1_weights(ξ)
@@ -174,6 +176,8 @@ function project_marker_scalar!(nodal, weight, markers::MarkerSet{D}, getter) wh
             weight[node...] += w
         end
     end
+    mpi_sum!(nodal)
+    mpi_sum!(weight)
     for node in CartesianIndices(weight)
         weight[node] > 0 && (nodal[node] /= weight[node])
     end

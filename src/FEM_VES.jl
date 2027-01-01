@@ -7,7 +7,8 @@ A geodynamic model (GeoParams materials, a mesh, boundary velocity) builds a
 Stokes residual and a Jacobian. `solve_stokes!` assembles that operator with
 PETSc's distributed COO format and solves it with one `KSP`: a Schur fieldsplit
 whose pressure preconditioner is the viscosity-weighted mass matrix
-∫ p q / η dΩ. The velocity block and that mass matrix are factored directly.
+∫ p q / η dΩ. The velocity block and that mass matrix are factored directly
+by default. `velocity_pc = :gamg` solves the velocity block with CG and GAMG.
 Plasticity, rate-and-state, and live creep use PETSc's Picard iteration (`SNESSetPicard`) around the same `KSP`.
 
 Stress from the previous time step is stored at Gauss points. The mesh enters
@@ -53,7 +54,6 @@ include("physics/maxwell.jl")
 include("physics/plasticity.jl")
 include("physics/ratestate.jl")
 include("physics/stokes.jl")
-include("physics/energy.jl")
 include("markers/markers.jl")
 include("markers/project.jl")
 include("markers/advect.jl")
@@ -61,6 +61,7 @@ include("markers/history.jl")
 include("markers/quadrature.jl")
 include("markers/nested.jl")
 include("solver/petsc.jl")
+include("physics/energy.jl")
 include("solver/solve.jl")
 include("solver/ale.jl")
 include("solver/quadsample.jl")
@@ -89,6 +90,7 @@ export     cartesian_box,
     subduction_viscosity,
     subduction_linear_viscosities,
     subduction_problem,
+    subduction_live_material,
     tag_box_free_slip!,
     taylor_hood_spaces,
     PhaseProperties,
@@ -145,6 +147,9 @@ export     cartesian_box,
     couple_rotated_exchange,
     read_setup,
     run_setup,
+    setup_viscosity_cutoff,
+    setup_temperature,
+    setup_velocity_pc,
     justrelax_loaded,
     solve_justrelax_shear_band,
     couple_justrelax_rotated,
@@ -167,6 +172,8 @@ export     cartesian_box,
     marker_phase,
     marker_points,
     foreach_marker,
+    foreach_owned_marker,
+    sync_markers!,
     commit_markers!,
     commit_nested_markers!,
     marker_history_nodes,
@@ -183,7 +190,9 @@ export     cartesian_box,
     mpi_root,
     mpi_bcast!,
     ensure_mpi!,
-    owned_cells
+    owned_cells,
+    ghost_cells,
+    cell_owner
 
 # Filled by the optional JustRelax extension.
 justrelax_loaded() = false
