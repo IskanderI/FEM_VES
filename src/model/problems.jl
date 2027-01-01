@@ -238,8 +238,9 @@ The domain is the JustRelax setup: `x ∈ [-75, 75] km`, `y ∈ [-150, 0] km`,
 periodic sides, the bottom held fixed and the top driven at `4e-9 m/s`.
 A uniform `n × n` mesh replaces the refined 500 m grid. The fault phase is one
 cell, the cell above `y = -75 km` when that plane lies on a grid line. That is
-the cell JustRelax copies from its single fault vertex. Quadrature points in
-that cell carry the fault law; a mesh edge has no stress unknown of its own.
+the cell JustRelax copies from its single fault vertex. That cell carries one
+rate-and-state, one viscosity, and one `b(x)` from the cell centre; a mesh edge
+has no stress unknown of its own.
 With `cell_ratio`, the horizontal spacing stays uniform (`n` cells). The
 graded mesh places `fault_cells` cells of height `h_fault` on the fault.
 `fault_cells = 2` straddles the plane and keeps only the upper cell as the

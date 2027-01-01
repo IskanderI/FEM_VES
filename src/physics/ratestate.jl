@@ -2,6 +2,8 @@
 # The creep viscosity is `GeoParams.maxwell_creep_viscosity`: Ω stays frozen during
 # the Stokes solve and the aging law advances it afterwards, as in JustRelax.
 # The 2D invariant includes the plane-strain component τzz = -(τxx + τyy).
+# Each cell carries one state: one Ω, one slip rate, and one viscosity. On a
+# fault row that is one state per column, as on a JustRelax fault vertex.
 
 "Second invariant in the GeoParams Voigt convention."
 function rate_state_invariant(τ::SymTensorValue{2})

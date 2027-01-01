@@ -159,19 +159,47 @@ function _rate_state_fields(coords, phase_at, composites, state_init, b_profiles
         Ω_q[cell] = zeros(length(xs))
         b_q[cell] = zeros(length(xs))
         Vp_q[cell] = zeros(length(xs))
-        for q in eachindex(xs)
-            id = phase_at(xs[q])
-            Ω_q[cell][q] = state[id]
-            composite = composites[id]
-            composite === nothing && continue
+        # One state per cell: the fault row then has one value per column,
+        # as the JustRelax vertex line does.
+        x_cell = _cell_center(xs)
+        id = phase_at(x_cell)
+        Ω_cell = state[id]
+        composite = composites[id]
+        b_cell = 0.0
+        if composite !== nothing
             law = rate_state_element(composite)
             profile = profiles[id]
-            b_q[cell][q] = profile === nothing ?
+            b_cell = profile === nothing ?
                 float(law.b.val) :
-                rate_state_profile(xs[q][1], profile[1], profile[2])
+                rate_state_profile(x_cell[1], profile[1], profile[2])
+        end
+        for q in eachindex(xs)
+            Ω_q[cell][q] = Ω_cell
+            b_q[cell][q] = b_cell
         end
     end
     return Ω_q, b_q, Vp_q
+end
+
+function _cell_center(xs)
+    n = length(xs)
+    D = length(xs[1])
+    return ntuple(d -> sum(x -> Float64(x[d]), xs) / n, D)
+end
+
+function _cell_mean(values)
+    acc = values[1]
+    for i in 2:length(values)
+        acc += values[i]
+    end
+    return acc / length(values)
+end
+
+function _fill_cell!(values, value)
+    for q in eachindex(values)
+        values[q] = value
+    end
+    return values
 end
 
 "Store the velocity that the next inertial step uses as `v_old`."
@@ -369,12 +397,27 @@ function refresh_rate_state!(problem::StokesProblem)
     pressures = problem.ph === nothing ? nothing : collect(problem.ph(problem.points))
     for cell in eachindex(problem.τ)
         xs = problem.coords[cell]
+        if problem.markers === nothing
+            phase = _quad_phase(problem, cell, 1)
+            id = problem.phase_at(_cell_center(xs))
+            εq = strains === nothing ? zero(problem.τ[cell][1]) : _cell_mean(strains[cell])
+            τ_old = _cell_mean(problem.τ[cell])
+            dynamic = pressures === nothing ? 0.0 : _cell_mean(pressures[cell])
+            η_creep = _creep_viscosity(problem, id, phase, εq, τ_old, dynamic, cell)
+            η_ve = effective_viscosity(η_creep, phase.G, dt)
+            factor = history_factor(η_creep, phase.G, dt)
+            _fill_cell!(problem.η_q[cell], η_ve)
+            for q in eachindex(problem.τ[cell])
+                problem.τ_rhs[cell][q] = factor * problem.τ[cell][q]
+            end
+            continue
+        end
         for q in eachindex(problem.τ[cell])
             phase = _quad_phase(problem, cell, q)
-            id = problem.markers === nothing ? problem.phase_at(xs[q]) : problem.phase_q[cell][q]
+            id = problem.phase_q[cell][q]
             εq = strains === nothing ? zero(problem.τ[cell][q]) : strains[cell][q]
             dynamic = pressures === nothing ? 0.0 : pressures[cell][q]
-            η_creep = _creep_viscosity(problem, id, phase, εq, problem.τ[cell][q], dynamic, cell, q)
+            η_creep = _creep_viscosity(problem, id, phase, εq, problem.τ[cell][q], dynamic, cell)
             problem.η_q[cell][q] = effective_viscosity(η_creep, phase.G, dt)
             problem.τ_rhs[cell][q] = history_factor(η_creep, phase.G, dt) * problem.τ[cell][q]
         end
@@ -382,7 +425,7 @@ function refresh_rate_state!(problem::StokesProblem)
     return nothing
 end
 
-function _creep_viscosity(problem, id, phase, εq, τ_old, dynamic, cell, q)
+function _creep_viscosity(problem, id, phase, εq, τ_old, dynamic, cell, q = 1)
     composite = problem.composites[id]
     composite === nothing && return phase.η
     rate = rate_state_invariant(trial_rate(εq, τ_old, phase.G, problem.dt))
@@ -405,9 +448,31 @@ function _store_rate_state!(problem::StokesProblem, uh)
     Vp_max = 0.0
     for cell in eachindex(problem.τ)
         xs = problem.coords[cell]
+        if problem.markers === nothing
+            phase = _quad_phase(problem, cell, 1)
+            id = problem.phase_at(_cell_center(xs))
+            ε_cell = _cell_mean(strains[cell])
+            τ_old = _cell_mean(problem.τ[cell])
+            dynamic = _cell_mean(pressures[cell])
+            η_creep = _creep_viscosity(problem, id, phase, ε_cell, τ_old, dynamic, cell)
+            η_ve = effective_viscosity(η_creep, phase.G, dt)
+            _fill_cell!(problem.η_q[cell], η_ve)
+            for q in eachindex(problem.τ[cell])
+                trial = trial_rate(strains[cell][q], problem.τ[cell][q], phase.G, dt)
+                problem.τ[cell][q] = 2 * η_ve * trial
+            end
+            composite = problem.composites[id]
+            composite === nothing && continue
+            step = _advance_state!(
+                problem, composite, phase, _cell_mean(problem.τ[cell]), dynamic, cell,
+            )
+            dt_rsf = min(dt_rsf, step.dt)
+            Vp_max = max(Vp_max, step.Vp)
+            continue
+        end
         for q in eachindex(problem.τ[cell])
             phase = _quad_phase(problem, cell, q)
-            id = problem.markers === nothing ? problem.phase_at(xs[q]) : problem.phase_q[cell][q]
+            id = problem.phase_q[cell][q]
             τ_old = problem.τ[cell][q]
             trial = trial_rate(strains[cell][q], τ_old, phase.G, dt)
             η_creep = _creep_viscosity(
@@ -431,7 +496,7 @@ function _store_rate_state!(problem::StokesProblem, uh)
     return nothing
 end
 
-function _advance_state!(problem, composite, phase, τ_new, dynamic, cell, q)
+function _advance_state!(problem, composite, phase, τ_new, dynamic, cell, q = 1)
     law = rate_state_element(composite)
     pressure = _friction_pressure(problem, dynamic)
     b = problem.b_q[cell][q]
@@ -445,8 +510,15 @@ function _advance_state!(problem, composite, phase, τ_new, dynamic, cell, q)
     Ω_new = float(GeoParams.update_Ω(
         law; ε = ε_friction, Vp = Vp, Ω_old = Ω_old, dt = problem.dt, b = b,
     ))
-    isfinite(Ω_new) && (problem.Ω_q[cell][q] = Ω_new)
-    problem.Vp_q[cell][q] = Vp
+    if problem.markers === nothing
+        isfinite(Ω_new) && _fill_cell!(problem.Ω_q[cell], Ω_new)
+        _fill_cell!(problem.Vp_q[cell], Vp)
+        Ω_now = problem.Ω_q[cell][1]
+    else
+        isfinite(Ω_new) && (problem.Ω_q[cell][q] = Ω_new)
+        problem.Vp_q[cell][q] = Vp
+        Ω_now = problem.Ω_q[cell][q]
+    end
     step = rate_state_dt(;
         Wf = Wf,
         L = float(law.L.val),
@@ -457,7 +529,7 @@ function _advance_state!(problem, composite, phase, τ_new, dynamic, cell, q)
         ν = float(poisson_ratio_of(composite)),
         P = pressure,
         Vp = Vp,
-        Ω = problem.Ω_q[cell][q],
+        Ω = Ω_now,
     )
     return (dt = step, Vp = Vp)
 end

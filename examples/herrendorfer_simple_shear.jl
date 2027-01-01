@@ -4,6 +4,7 @@
 #
 # Default launch: 300×300 cells (500 m), fault width 1000 m, integrated to 3e9 s.
 # The fault phase is the single cell above y = -75 km.
+# Each cell keeps one rate-and-state, so the fault row has one state per column.
 # The Schur pressure iteration stops at a relative residual of 1e-2.
 # The time step follows the JustRelax driver (LaMEM healing, weakening and
 # slip Courant limits, clamped to [0.1, 1e8] s). A probe CSV is written every

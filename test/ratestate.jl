@@ -1,5 +1,6 @@
 # Herrendörfer simple shear, the JustRelax GeoParams rate-and-state setup.
 # On an n×n mesh the fault width stored on the law is the cell height.
+# Each cell keeps one rate-and-state, so the fault row has one state per column.
 
 function _nearest_state(problem, x, y)
     best = Inf
@@ -17,6 +18,11 @@ function _nearest_state(problem, x, y)
     end
     cell, q = cell_q
     return (b = problem.b_q[cell][q], Ω = problem.Ω_q[cell][q])
+end
+
+function _cell_center_for_test(xs)
+    n = length(xs)
+    return (sum(x -> x[1], xs) / n, sum(x -> x[2], xs) / n)
 end
 
 @testset "rate-and-state creep viscosity" begin
@@ -73,4 +79,11 @@ end
     @test problem.Vp_max < 1.0e-12
     adapt_rate_state_dt!(problem)
     @test problem.dt ≈ problem.dt_rsf
+    for cell in eachindex(problem.Ω_q)
+        problem.phase_at(_cell_center_for_test(problem.coords[cell])) == 2 || continue
+        @test all(Ω -> Ω ≈ problem.Ω_q[cell][1], problem.Ω_q[cell])
+        @test all(η -> η ≈ problem.η_q[cell][1], problem.η_q[cell])
+        @test all(b -> b ≈ problem.b_q[cell][1], problem.b_q[cell])
+        @test all(Vp -> Vp ≈ problem.Vp_q[cell][1], problem.Vp_q[cell])
+    end
 end

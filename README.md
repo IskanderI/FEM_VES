@@ -55,6 +55,14 @@ compare_shear_band/   accepted 2D shear-band benchmarks
 compare_3d/           accepted 3D shear-band results
 ```
 
+Rate-and-state friction uses one state per cell. On the Herrendörfer fault
+that means one state per column, the same idea as one JustRelax vertex on
+the fault line. The cell keeps one `Ω`, one slip rate, and one viscosity.
+Strain and stress are averaged over the cell before the friction law is
+evaluated. Stress is still stored at the Gauss points, so the finite-element
+weak form can still vary inside the cell. Markers stay off this path:
+rate-and-state remains Eulerian.
+
 Markers are opt-in. Nested FEM–FEM can share one JustPIC set on the unit box
 or unit cube. JustRelax-inner uses that same set, with a stretched marker
 grid when the inner block is finer. The free surface is the top of the
