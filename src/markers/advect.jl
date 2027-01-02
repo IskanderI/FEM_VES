@@ -106,14 +106,33 @@ function advect_markers!(markers::MarkerSet{D}, velocity, dt; inject::Bool = tru
     end
     sync_markers!(markers)
     args = _particle_args(markers)
-    JustPIC.move_particles!(particles, args)
+    _rebucket_markers!(markers, args)
     markers.surface === nothing || cull_markers_above_surface!(markers)
     inject && _restore_marker_occupancy!(markers, args)
     return markers
 end
 
+function _rebucket_markers!(markers::MarkerSet, args)
+    if markers_are_shared(markers)
+        node_barrier!()
+        node_leader() && JustPIC.move_particles!(markers.particles, args)
+        node_barrier!()
+        return markers
+    end
+    JustPIC.move_particles!(markers.particles, args)
+    return markers
+end
+
 function _inject_and_cull!(markers::MarkerSet, args)
-    JustPIC.inject_particles!(markers.particles, args)
+    if markers_are_shared(markers)
+        node_barrier!()
+        if node_leader()
+            JustPIC.inject_particles!(markers.particles, args)
+        end
+        node_barrier!()
+    else
+        JustPIC.inject_particles!(markers.particles, args)
+    end
     markers.surface === nothing || cull_markers_above_surface!(markers)
     return markers
 end

@@ -11,6 +11,7 @@ Write a ParaView collection. `frames` is a list of `(time, file)` pairs.
 `file` is stored relative to the `.pvd` directory.
 """
 function write_pvd(path, frames)
+    mpi_root() || return path
     open(path, "w") do io
         println(io, "<?xml version=\"1.0\"?>")
         println(io, "<VTKFile type=\"Collection\" version=\"0.1\" byte_order=\"LittleEndian\">")
@@ -108,6 +109,7 @@ end
 
 function _write_velocity_vtk(problem, path)
     problem.uh === nothing && return path
+    mpi_root() || return path
     writevtk(problem.Ω, path; cellfields = fem_vtk_fields(problem))
     return path
 end
@@ -126,6 +128,7 @@ VTK polydata (`.vtp`). ParaView PVD collections need that XML format.
 `path` may omit the suffix, or pass `.vtk`, which is rewritten to `.vtp`.
 """
 function write_marker_vtk(markers::MarkerSet{D}, path) where {D}
+    mpi_root() || return _marker_vtk_path(path)
     points = NTuple{D, Float64}[]
     phases = Int[]
     stresses = NTuple{D == 2 ? 3 : 6, Float64}[]

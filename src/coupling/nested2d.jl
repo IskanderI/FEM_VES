@@ -177,11 +177,13 @@ function solve_rotated_surface_coupling(;
         split.outer, materials, _ -> 1, _ -> VectorValue(0.0, 0.0);
         dt = 1.0, degree = 4, dirichlet_tags = "boundary", zero_pressure_mean = false,
         neumann_tag = "interface",
+        shared = false,
     )
     inner = StokesProblem(
         split.inner, materials, _ -> 2, _ -> VectorValue(0.0, 0.0);
         dt = 1.0, degree = 4, dirichlet_tags = inner_dirichlet_tags(split.inner),
         zero_pressure_mean = true,
+        shared = false,
     )
     interface = Boundary(split.outer, tags = "interface")
     coordinates = collect(
@@ -282,6 +284,7 @@ function couple_rotated_exchange(;
         split.outer, materials, _ -> 1, _ -> VectorValue(0.0, 0.0);
         dt = 1.0, degree = 4, dirichlet_tags = "boundary", zero_pressure_mean = false,
         neumann_tag = "interface",
+        shared = false,
     )
     interface = Boundary(split.outer, tags = "interface")
     coordinates = collect(
@@ -371,11 +374,13 @@ function _solve_coupling(model, inner_model, outer_model, split, geometry; maxit
         outer_model, materials, _ -> 1, _ -> VectorValue(0.0, 0.0);
         dt = 1.0, degree = 4, dirichlet_tags = "boundary", zero_pressure_mean = false,
         neumann_tag = "interface",
+        shared = false,
     )
     inner = StokesProblem(
         inner_model, materials, _ -> 2, _ -> VectorValue(0.0, 0.0);
         dt = 1.0, degree = 4, dirichlet_tags = inner_dirichlet_tags(inner_model),
         zero_pressure_mean = true,
+        shared = false,
     )
     interface = Boundary(outer_model, tags = "interface")
     coordinates = collect(get_physical_coordinate(interface)(get_cell_points(Measure(interface, outer.degree))))
@@ -507,11 +512,13 @@ function _solve_rectangle_coupling_markers(split, geometry; maxiter, ω, verbose
         split.outer, materials, inside, _ -> VectorValue(0.0, 0.0);
         dt = 1.0, degree = 4, dirichlet_tags = "boundary", zero_pressure_mean = false,
         neumann_tag = "interface",
+        shared = false,
     )
     inner = StokesProblem(
         split.inner, materials, inside, _ -> VectorValue(0.0, 0.0);
         dt = 1.0, degree = 4, dirichlet_tags = inner_dirichlet_tags(split.inner),
         zero_pressure_mean = true,
+        shared = false,
     )
     vertices = marker_vertices(split.model)
     share_markers!(
@@ -667,11 +674,13 @@ function solve_shear_band_coupling(;
         split.outer, materials, outer_phase, udiri;
         dt = 0.25, degree = 4, dirichlet_tags = tags, dirichlet_masks = masks,
         zero_pressure_mean = false, neumann_tag = "interface",
+        shared = false,
     )
     inner = StokesProblem(
         split.inner, materials, phase_at, _ -> VectorValue(0.0, 0.0);
         dt = 0.25, degree = 4, dirichlet_tags = inner_dirichlet_tags(split.inner),
         zero_pressure_mean = true,
+        shared = false,
     )
     if marker_opts !== nothing
         share_markers!(
@@ -784,11 +793,13 @@ function solve_shear_band_coupling_rotated(;
         split.outer, materials, _ -> 1, udiri;
         dt = 0.25, degree = 4, dirichlet_tags = tags, dirichlet_masks = masks,
         zero_pressure_mean = false, neumann_tag = "interface",
+        shared = false,
     )
     inner = StokesProblem(
         split.inner, materials, phase_at, _ -> VectorValue(0.0, 0.0);
         dt = 0.25, degree = 4, dirichlet_tags = inner_dirichlet_tags(split.inner),
         zero_pressure_mean = true,
+        shared = false,
     )
     picard_stol = 5.0e-5
     picard_maxit = 400

@@ -310,6 +310,7 @@ function _rebind_quadrature_fields!(problem::StokesProblem)
         (problem.η_field = CellField(map(QPointField, problem.η_q), problem.Ω, PhysicalDomain()))
     problem.ρ_q !== nothing &&
         (problem.ρ_field = CellField(map(QPointField, problem.ρ_q), problem.Ω, PhysicalDomain()))
+    shared_enabled() && share_problem_quadrature!(problem)
     return problem
 end
 
@@ -422,12 +423,12 @@ function stick_surface_markers!(problem::StokesProblem; previous_height = nothin
     end
     markers.surface = D == 2 ? (x -> height_at(x[1])) : (x -> height_at((x[1], x[2])))
     _snap_surface_markers!(markers, height_at, previous_height)
-    JustPIC.move_particles!(markers.particles, _particle_args(markers))
+    _rebucket_markers!(markers, _particle_args(markers))
     cull_markers_above_surface!(markers)
     _restore_marker_occupancy!(markers, _particle_args(markers))
     _place_surface_markers!(markers, height_at)
     _snap_surface_markers!(markers, height_at, nothing)
-    JustPIC.move_particles!(markers.particles, _particle_args(markers))
+    _rebucket_markers!(markers, _particle_args(markers))
     cull_markers_above_surface!(markers)
     return markers
 end
@@ -441,6 +442,10 @@ function _marker_surface_height(height_at, x)
 end
 
 function _snap_surface_markers!(markers::MarkerSet{D}, height_at, previous_height) where {D}
+    if markers_are_shared(markers) && !node_leader()
+        node_barrier!()
+        return markers
+    end
     foreach_marker(markers) do ip, I, x
         height = _marker_surface_height(height_at, x)
         on_surface = _on_surface_band(x[D], height)
@@ -450,11 +455,16 @@ function _snap_surface_markers!(markers::MarkerSet{D}, height_at, previous_heigh
         on_surface || return
         _pset!(markers.particles.coords[D], height, ip, I)
     end
+    markers_are_shared(markers) && node_barrier!()
     return markers
 end
 
 "Keep one marker on the free surface in each marker-grid column."
 function _place_surface_markers!(markers::MarkerSet{2}, height_at)
+    if markers_are_shared(markers) && !node_leader()
+        node_barrier!()
+        return markers
+    end
     xs = markers.vertices[1]
     ys = markers.vertices[2]
     cell_h = maximum(ys[i + 1] - ys[i] for i in 1:(length(ys) - 1))
@@ -471,10 +481,15 @@ function _place_surface_markers!(markers::MarkerSet{2}, height_at)
         height - y <= cell_h + 1.0e-8 || continue
         _pset!(markers.particles.coords[2], height, ip, I)
     end
+    markers_are_shared(markers) && node_barrier!()
     return markers
 end
 
 function _place_surface_markers!(markers::MarkerSet{3}, height_at)
+    if markers_are_shared(markers) && !node_leader()
+        node_barrier!()
+        return markers
+    end
     xs = markers.vertices[1]
     ys = markers.vertices[2]
     zs = markers.vertices[3]
@@ -495,6 +510,7 @@ function _place_surface_markers!(markers::MarkerSet{3}, height_at)
         height - z <= cell_h + 1.0e-8 || continue
         _pset!(markers.particles.coords[3], height, ip, I)
     end
+    markers_are_shared(markers) && node_barrier!()
     return markers
 end
 
@@ -538,7 +554,9 @@ function move_ale!(problem::StokesProblem)
     if state isa WholeMeshALE && _mesh_needs_remesh(problem.model, state)
         _remesh_cartesian_surface!(problem, state)
     end
+    shared_enabled() && republish_shared_mesh!(problem)
     _rebuild_ale_spaces!(problem)
+    share_problem_quadrature!(problem)
     rebind_temperature!(problem)
     held_u, held_p = problem.uh, problem.ph
     problem.uh = nothing

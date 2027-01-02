@@ -33,7 +33,7 @@ function refresh_marker_quadrature!(problem::StokesProblem)
         for q in eachindex(xs)
             x = ntuple(d -> Float64(xs[q][d]), D)
             ratios = phase_ratios_at(markers, x)
-            problem.ratio_q[cell][q] = ratios
+            copyto!(problem.ratio_q[cell][q], ratios)
             problem.phase_q[cell][q] = majority_phase(ratios)
             phase = mixed_phase(problem.phases, ratios)
             T = problem.T_q[cell][q]
@@ -58,6 +58,10 @@ end
 
 function _sync_owned_ratios!(ratio_q)
     mpi_nprocs() <= 1 && return ratio_q
+    if !isempty(ratio_q) && ratio_q[1] isa RatioCell
+        node_barrier!()
+        return ratio_q
+    end
     nphases = length(ratio_q[1][1])
     for phase in 1:nphases
         packed = [[ratio_q[cell][q][phase] for q in eachindex(ratio_q[cell])] for cell in eachindex(ratio_q)]
@@ -69,8 +73,12 @@ function _sync_owned_ratios!(ratio_q)
     return ratio_q
 end
 
-function _sync_owned_ints!(cells::Vector{Vector{Int}})
+function _sync_owned_ints!(cells)
     mpi_nprocs() <= 1 && return cells
+    if cells_are_shared(cells)
+        node_barrier!()
+        return cells
+    end
     packed = [Float64.(cell) for cell in cells]
     sync_owned_cells!(packed)
     for cell in eachindex(cells)
@@ -110,6 +118,7 @@ function enable_markers!(
     markers = MarkerSet(
         vertices, phase_at, length(problem.phases);
         nxcell, max_xcell, min_xcell, history, rotate, surface,
+        shared = cells_are_shared(problem.τ),
     )
     problem.markers = markers
     nphases = length(problem.phases)
@@ -119,5 +128,9 @@ function enable_markers!(
     end
     refresh_marker_quadrature!(problem)
     history && project_marker_history!(problem)
+    if cells_are_shared(problem.τ)
+        share_markers!(markers)
+        share_problem_quadrature!(problem)
+    end
     return problem
 end

@@ -201,6 +201,7 @@ markers unchanged.
 """
 function sync_markers!(markers::MarkerSet{D}) where {D}
     mpi_nprocs() <= 1 && return markers
+    sync_shared_markers!(markers) && return markers
     cells = collect(_physical_cells(markers.particles))
     owned = owned_cells(length(cells))
     nslot = _nslots(markers.particles)

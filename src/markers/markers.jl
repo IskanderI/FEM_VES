@@ -202,6 +202,7 @@ function MarkerSet(
         history::Bool = true,
         rotate::Bool = true,
         surface = nothing,
+        shared::Bool = shared_enabled(),
     ) where {D}
     verts = ntuple(d -> Float64.(collect(vertices[d])), D)
     for d in 1:D
@@ -236,6 +237,7 @@ function MarkerSet(
     assign_marker_phases!(markers, phase_at)
     history && _zero_marker_history!(markers)
     surface === nothing || cull_markers_above_surface!(markers)
+    shared && share_markers!(markers)
     return markers
 end
 
@@ -258,6 +260,10 @@ Deactivate markers that sit above the free surface. Air cells stay empty.
 """
 function cull_markers_above_surface!(markers::MarkerSet)
     markers.surface === nothing && return markers
+    if markers_are_shared(markers) && !node_leader()
+        node_barrier!()
+        return markers
+    end
     particles = markers.particles
     coords, index = particles.coords, particles.index
     nslot = _nslots(particles)
@@ -271,6 +277,7 @@ function cull_markers_above_surface!(markers::MarkerSet)
             _pset!(index, 0.0, ip, cell)
         end
     end
+    markers_are_shared(markers) && node_barrier!()
     return markers
 end
 
@@ -399,6 +406,10 @@ end
 
 "Assign each marker the phase of `phase_at` at its current coordinates."
 function assign_marker_phases!(markers::MarkerSet, phase_at)
+    if markers_are_shared(markers) && !node_leader()
+        node_barrier!()
+        return markers
+    end
     foreach_marker(markers) do ip, I, x
         id = Int(phase_at(x))
         1 <= id <= markers.nphases || throw(
@@ -406,6 +417,7 @@ function assign_marker_phases!(markers::MarkerSet, phase_at)
         )
         _pset!(markers.phases, Float64(id), ip, I)
     end
+    markers_are_shared(markers) && node_barrier!()
     return markers
 end
 

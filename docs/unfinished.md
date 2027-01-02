@@ -11,13 +11,14 @@ softening stay closed until asked.
 
 ## Distributed mesh and marker migration
 
-Owned-cell rheology, thermal fields, and markers already run on a
-replicated mesh. Each rank still holds the full Gridap mesh, FE spaces,
-and JustPIC grid. A multi-node lithosphere run still needs:
+On one node, ranks share the mesh arrays, quadrature, JustPIC markers,
+and the gathered PETSc solution. Gridap FE spaces are still built on
+every rank. A multi-node lithosphere run still needs:
 
 - a distributed mesh and FE space, with one layer of ghost cells
-- marker migration across rank boundaries, without a full Allgather
+- marker migration across nodes
 - matrix-free geometric multigrid as the later 3D Stokes target
+- a PETSc CUDA library on a Grace Hopper node, using the same Mat/Vec/KSP
 
 `ghost_cells` already lists the neighbour cells of the current owned
 split. Direct factorisation stays the one-node default. `:gamg` is the

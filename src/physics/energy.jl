@@ -330,5 +330,7 @@ function _solve_temperature_petsc!(problem, a, l)
     _scatter_temperature!(cache, data)
     copyto!(cache.x, get_free_dof_values(problem.thermal.Th))
     PETSc.solve!(cache.x, cache.ksp, cache.b)
-    return FEFunction(problem.thermal.trial, collect(cache.x))
+    buffer = temperature_buffer!(problem, num_free_dofs(problem.thermal.trial))
+    gather_petsc_vec!(buffer, cache.x)
+    return FEFunction(problem.thermal.trial, buffer)
 end

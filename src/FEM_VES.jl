@@ -61,6 +61,7 @@ include("markers/history.jl")
 include("markers/quadrature.jl")
 include("markers/nested.jl")
 include("solver/petsc.jl")
+include("coupling/shm.jl")
 include("physics/energy.jl")
 include("solver/solve.jl")
 include("solver/ale.jl")
@@ -192,7 +193,12 @@ export     cartesian_box,
     ensure_mpi!,
     owned_cells,
     ghost_cells,
-    cell_owner
+    cell_owner,
+    shared_enabled,
+    shared_window_count,
+    node_barrier!,
+    cells_are_shared,
+    markers_are_shared
 
 # Filled by the optional JustRelax extension.
 justrelax_loaded() = false

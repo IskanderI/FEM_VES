@@ -57,6 +57,7 @@ function couple_brick_exchange(;
         split.outer, materials, _ -> 1, zero_velocity;
         dt = 1.0, degree = 4, dirichlet_tags = "boundary", zero_pressure_mean = false,
         neumann_tag = "interface",
+        shared = false,
     )
     interface = Boundary(split.outer, tags = "interface")
     coordinates = collect(
@@ -131,10 +132,12 @@ function _solve_brick(split, zero_velocity; maxiter, ω, verbose)
         split.outer, materials, _ -> 1, zero_velocity;
         dt = 1.0, degree = 4, dirichlet_tags = "boundary", zero_pressure_mean = false,
         neumann_tag = "interface",
+        shared = false,
     )
     inner = StokesProblem(
         split.inner, materials, _ -> 2, zero_velocity;
         dt = 1.0, degree = 4, dirichlet_tags = "interface", zero_pressure_mean = true,
+        shared = false,
     )
     interface = Boundary(split.outer, tags = "interface")
     coordinates = collect(
@@ -273,10 +276,12 @@ function _solve_brick_markers(split; maxiter, ω, verbose, steps, marker_opts)
         split.outer, materials, inside, zero_velocity;
         dt = 1.0, degree = 4, dirichlet_tags = "boundary", zero_pressure_mean = false,
         neumann_tag = "interface",
+        shared = false,
     )
     inner = StokesProblem(
         split.inner, materials, inside, zero_velocity;
         dt = 1.0, degree = 4, dirichlet_tags = "interface", zero_pressure_mean = true,
+        shared = false,
     )
     vertices = marker_vertices(split.model)
     share_markers!(vertices, inside, 2, (monolithic,); nxcell, history, rotate)

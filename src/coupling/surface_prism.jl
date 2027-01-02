@@ -37,11 +37,13 @@ function solve_prism_surface_coupling(;
         split.outer, materials, _ -> 1, zero_velocity;
         dt = 1.0, degree = 4, dirichlet_tags = "boundary", zero_pressure_mean = false,
         neumann_tag = "interface",
+        shared = false,
     )
     inner = StokesProblem(
         split.inner, materials, _ -> 2, zero_velocity;
         dt = 1.0, degree = 4, dirichlet_tags = ["boundary", "interface"],
         zero_pressure_mean = true,
+        shared = false,
     )
     interface = Boundary(split.outer, tags = "interface")
     coordinates = collect(

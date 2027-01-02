@@ -76,8 +76,9 @@ On one node, owned-cell rheology already removes the repeated serial work.
 - Creep with Drucker–Prager: Maxwell trial on the live viscosity, then the
   current return map
 - Q1 temperature and `ρ(T)` in `src/physics/energy.jl`, solved with PETSc
-- Owned-cell rheology, stress, thermal fields, and marker loops, with an
-  MPI copy of those arrays
+- Owned-cell rheology, stress, thermal fields, and marker loops
+- One-node MPI shared windows for the mesh arrays, quadrature, JustPIC
+  markers, and the gathered PETSc solution
 - Mantle-scale Stokes scaling: continuity rows and the pressure mass are
   multiplied by the largest viscosity, so the hydrostatic pressure is recovered
 - 3D lid ALE, and opt-in whole-mesh ALE with cartesian quad remeshing
@@ -378,7 +379,10 @@ path:
 
 C, D, and E stay skipped: creep with rate-and-state, shear heating, and
 softening. A, B, G1, F, and H are in the code. G4 has a PETSc temperature
-solve and an optional GAMG velocity block. The remaining work is G2 and G3.
+solve and an optional GAMG velocity block. One-node shared memory now
+holds the mesh arrays, quadrature, markers, and gathered solution. The
+remaining parallel work is a multi-node distributed mesh and marker
+sends, then matrix-free geometric multigrid.
 
 ### Reference choices
 

@@ -120,6 +120,10 @@ unchanged. Every cell vector must have the same length.
 function sync_owned_cells!(cells::Vector{<:AbstractVector{T}}) where {T}
     nprocs = mpi_nprocs()
     nprocs <= 1 && return cells
+    if cells_are_shared(cells)
+        node_barrier!()
+        return cells
+    end
     n = length(cells)
     n == 0 && return cells
     nq = length(cells[1])

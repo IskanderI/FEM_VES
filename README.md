@@ -75,7 +75,8 @@ rate-and-state remains Eulerian.
 Markers are opt-in. Nested FEM–FEM can share one JustPIC set on the unit box
 or unit cube. JustRelax-inner uses that same set, with a stretched marker
 grid when the inner block is finer. Marker advection, history, and
-projection run on owned cells; ranks then copy the result. The free surface
+projection run on owned cells. On one node those arrays live in shared
+memory. The free surface
 is the top of the `surface_layers` lid: after a committed step those layers
 move with the fluid while the lid base stays fixed. The same lid motion
 works on the 3D prism, with `z` up. `enable_ale!(; whole_mesh = true)` is

@@ -27,6 +27,7 @@ function share_markers!(
     )
     markers = MarkerSet(
         vertices, phase_at, nphases; nxcell, max_xcell, min_xcell, history, rotate,
+        shared = false,
     )
     for problem in problems
         _attach_markers!(problem, markers)

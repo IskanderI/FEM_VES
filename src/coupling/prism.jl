@@ -55,6 +55,7 @@ function couple_prism_exchange(;
         split.outer, materials, _ -> 1, zero_velocity;
         dt = 1.0, degree = 4, dirichlet_tags = "boundary", zero_pressure_mean = false,
         neumann_tag = "interface",
+        shared = false,
     )
     interface = Boundary(split.outer, tags = "interface")
     coordinates = collect(
@@ -135,12 +136,14 @@ function _solve_prism(split, zero_velocity; maxiter, ω, verbose)
         split.outer, materials, _ -> 1, zero_velocity;
         dt = 1.0, degree = 4, dirichlet_tags = "boundary", zero_pressure_mean = false,
         neumann_tag = "interface",
+        shared = false,
     )
     inner = StokesProblem(
         split.inner, materials, _ -> 2, zero_velocity;
         dt = 1.0, degree = 4,
         dirichlet_tags = ["boundary", "interface"],
         zero_pressure_mean = true,
+        shared = false,
     )
     interface = Boundary(split.outer, tags = "interface")
     coordinates = collect(

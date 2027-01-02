@@ -92,3 +92,12 @@ end
     @test cell_owner(1, n) isa Integer
     mpi_nprocs() == 1 && @test isempty(ghost_cells(model))
 end
+
+@testset "serial runs skip shared windows" begin
+    problem = maxwell_simple_shear(; n = 4)
+    solve_stokes!(problem)
+    if mpi_nprocs() == 1
+        @test !shared_enabled()
+        @test shared_window_count() == 0
+    end
+end

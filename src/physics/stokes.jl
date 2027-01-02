@@ -86,7 +86,12 @@ function StokesProblem(
         markers = nothing,
         temperature = nothing,
         T_ref::Real = 1600.0,
+        shared::Bool = true,
     )
+    ensure_mpi!()
+    if shared && shared_enabled()
+        model = share_discrete_model!(model)
+    end
     D = num_cell_dims(model)
     trial, test = taylor_hood_spaces(
         model, udiri;
@@ -129,7 +134,22 @@ function StokesProblem(
     markers === nothing || markers === false || _attach_markers!(problem, markers)
     temperature === nothing || enable_temperature!(problem; temperature)
     problem.creep && refresh_rheology!(problem)
+    if shared && shared_enabled()
+        attach_shared_mesh!(problem, problem.model)
+        share_problem_quadrature!(problem)
+        problem.markers === nothing || share_markers!(problem.markers)
+        finalizer(drop_shared!, problem)
+    end
     return problem
+end
+
+function _share_viscosity!(problem)
+    shared_enabled() || return nothing
+    problem.η_q === nothing && return nothing
+    cells_are_shared(problem.η_q) && return nothing
+    problem.η_q = share_float_cells!(problem, problem.η_q)
+    problem.η_field = CellField(map(QPointField, problem.η_q), problem.Ω, PhysicalDomain())
+    return nothing
 end
 
 "Lazy strain samples. Indexing one cell evaluates that cell only."
@@ -186,6 +206,7 @@ function _attach_markers!(problem, markers)
         end
         refresh_marker_quadrature!(problem)
         markers.history && project_marker_history!(problem)
+        cells_are_shared(problem.τ) && share_markers!(markers)
         return problem
     end
     if markers isa NamedTuple || markers isa AbstractDict
@@ -663,6 +684,7 @@ function refresh_creep!(problem::StokesProblem)
     pressures = _pressure_samples(problem.ph, problem.points)
     if problem.η_q === nothing
         problem.η_q, problem.η_field = _allocate_viscosity(problem.Ω, problem.coords)
+        _share_viscosity!(problem)
     end
     for cell in owned_cells(length(problem.τ))
         for q in eachindex(problem.τ[cell])
@@ -719,6 +741,7 @@ function refresh_density!(problem::StokesProblem)
     pressures = _pressure_samples(problem.ph, problem.points)
     if problem.ρ_q === nothing
         problem.ρ_q = [zeros(length(cell)) for cell in problem.coords]
+        shared_enabled() && (problem.ρ_q = share_float_cells!(problem, problem.ρ_q))
     end
     for cell in owned_cells(length(problem.coords))
         for q in eachindex(problem.coords[cell])

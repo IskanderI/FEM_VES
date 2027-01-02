@@ -193,8 +193,10 @@ Each rank fills its local Dirichlet data from the FEM velocity, then the
 inner velocity, stress, and history are stitched onto the global inner axes.
 The serial one-rank path is unchanged.
 
-FEM_VES Stokes assembly already visits owned cells. Rheology, thermal
-fields, and marker loops do the same on a replicated mesh, then copy the
-owned arrays. The Gridap mesh, FE spaces, and JustPIC grid stay on every
-rank. Direct factorisation of the velocity block stays the one-node
-default.
+FEM_VES Stokes assembly already visits owned cells. On one node, MPI ranks
+share the mesh arrays, quadrature fields, JustPIC marker arrays, and the
+gathered PETSc solution. Each rank writes its owned cells and marker cells,
+then a node barrier replaces the old Allgather. Gridap FE spaces are still
+built on every rank from that shared mesh. Nested coupling keeps the
+replicated mesh until that shared path is proven. Direct factorisation of
+the velocity block stays the one-node default. Rank 0 writes VTK.

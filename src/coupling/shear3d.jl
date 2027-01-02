@@ -37,10 +37,12 @@ function solve_shear_band_coupling_3d(;
         split.outer, materials, outer_phase, udiri;
         dt = 0.25, degree = 4, dirichlet_tags = tags, dirichlet_masks = masks,
         zero_pressure_mean = false, neumann_tag = "interface",
+        shared = false,
     )
     inner = StokesProblem(
         split.inner, materials, phase_at, _ -> VectorValue(0.0, 0.0, 0.0);
         dt = 0.25, degree = 4, dirichlet_tags = "interface", zero_pressure_mean = true,
+        shared = false,
     )
     if marker_opts !== nothing
         share_markers!(

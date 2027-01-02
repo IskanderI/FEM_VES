@@ -50,8 +50,11 @@ end
 Project marker phases onto Q1 nodes. Empty nodes take phase 1.
 """
 function project_phase_ratios!(markers::MarkerSet{D}) where {D}
-    fill!(markers.ratios_node, 0.0)
-    fill!(markers.weight_node, 0.0)
+    shared = markers_are_shared(markers)
+    ratios_node = shared ? zeros(size(markers.ratios_node)) : markers.ratios_node
+    weight_node = shared ? zeros(size(markers.weight_node)) : markers.weight_node
+    fill!(ratios_node, 0.0)
+    fill!(weight_node, 0.0)
     corners = _q1_corners(Val(D))
     foreach_owned_marker(markers) do ip, I, x
         lo, hi = _cell_bounds(markers, I)
@@ -61,22 +64,29 @@ function project_phase_ratios!(markers::MarkerSet{D}) where {D}
         for (k, corner) in enumerate(corners)
             node = _node_index(I isa CartesianIndex ? Tuple(I) : I, corner)
             w = weights[k]
-            markers.ratios_node[phase, node...] += w
-            markers.weight_node[node...] += w
+            ratios_node[phase, node...] += w
+            weight_node[node...] += w
         end
     end
-    mpi_sum!(markers.ratios_node)
-    mpi_sum!(markers.weight_node)
-    nodes = CartesianIndices(markers.weight_node)
+    mpi_sum!(ratios_node)
+    mpi_sum!(weight_node)
+    nodes = CartesianIndices(weight_node)
     for node in nodes
-        w = markers.weight_node[node]
+        w = weight_node[node]
         if w > 0
             for phase in 1:markers.nphases
-                markers.ratios_node[phase, node] /= w
+                ratios_node[phase, node] /= w
             end
         else
-            markers.ratios_node[1, node] = 1.0
+            ratios_node[1, node] = 1.0
         end
+    end
+    if shared
+        if node_leader()
+            copyto!(markers.ratios_node, ratios_node)
+            copyto!(markers.weight_node, weight_node)
+        end
+        node_barrier!()
     end
     return markers
 end

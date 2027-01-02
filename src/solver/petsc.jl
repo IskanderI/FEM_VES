@@ -517,7 +517,9 @@ function _wire_snes!(cache, problem)
         if fnorm <= 1.0e-50 || fnorm <= 1.0e-8 * fnorm0[]
             return lib.SNES_CONVERGED_FNORM_RELATIVE
         end
-        velocity = collect(lib.SNESGetSolution(_petsc_lib(), snes))[1:nu]
+        solution = solution_buffer!(problem, nu + num_free_dofs(problem.trial[2]))
+        gather_petsc_vec!(solution, cache.x)
+        velocity = collect(solution[1:nu])
         change = _velocity_change(velocity, previous[])
         previous[] = velocity
         change < _PICARD_STOL[] && return lib.SNES_CONVERGED_SNORM_RELATIVE
@@ -805,7 +807,10 @@ function _guess!(x, problem)
 end
 
 function _bind!(problem, x)
-    uh, ph = FEFunction(problem.trial, collect(x))
+    n = num_free_dofs(problem.trial[1]) + num_free_dofs(problem.trial[2])
+    buffer = solution_buffer!(problem, n)
+    gather_petsc_vec!(buffer, x)
+    uh, ph = FEFunction(problem.trial, buffer)
     problem.uh = uh
     problem.ph = ph
     return problem
